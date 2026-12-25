@@ -56,8 +56,9 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "YOUR_GITHUB_USERNAME",
-        "repo": "AnixartPC"
+        "owner": "teriyask15",
+        "repo": "AnixartPC",
+        "releaseType": "release"
       }
     ]
   },
