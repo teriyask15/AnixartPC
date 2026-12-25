@@ -1,0 +1,9 @@
+node_modules/
+dist/
+dist-electron/
+release/
+tests/.tmp/
+tests/.crashtest-tmp/
+*.log
+.DS_Store
+Thumbs.db

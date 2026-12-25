@@ -1,0 +1,367 @@
+import { BrowserWindow, screen } from 'electron';
+import path from 'node:path';
+import { AppStorage, MiniPlayerPreset, SnapCorner } from './storage';
+
+export interface MiniPlayerPayload {
+  releaseId: number;
+  releaseTitle: string;
+  releaseImage?: string;
+  typeId: number;
+  typeName: string;
+  sourceId: number;
+  sourceName: string;
+  episodes: Array<{
+    position: number;
+    name: string;
+    url: string;
+  }>;
+  episodeIndex: number;
+  currentTime: number;
+  duration?: number;
+  isPlaying: boolean;
+  volume: number;
+  playbackRate: number;
+  preferredQuality: string;
+  localDownloadId?: string;
+  preset?: MiniPlayerPreset;
+}
+
+export const MINIPLAYER_PRESETS: Record<Exclude<MiniPlayerPreset, 'custom'>, { width: number; height: number; label: string }> = {
+  xs: { width: 320, height: 180, label: 'XS' },
+  s: { width: 426, height: 240, label: 'S' },
+  m: { width: 560, height: 315, label: 'M' },
+  l: { width: 720, height: 405, label: 'L' },
+  xl: { width: 960, height: 540, label: 'XL' },
+};
+
+export interface WorkArea {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export function clampAspect16x9(width: number, height: number, minW = 240, maxW = 1280): { width: number; height: number } {
+  const w = Math.max(minW, Math.min(maxW, Math.round(width)));
+  return { width: w, height: Math.max(135, Math.round((w * 9) / 16)) };
+}
+
+export function computeSnapPosition(
+  workArea: WorkArea,
+  width: number,
+  height: number,
+  corner: SnapCorner,
+  margin = 16,
+): { x: number; y: number } {
+  const left = workArea.x + margin;
+  const right = workArea.x + workArea.width - width - margin;
+  const top = workArea.y + margin;
+  const bottom = workArea.y + workArea.height - height - margin;
+
+  switch (corner) {
+    case 'top-left':
+      return { x: Math.round(left), y: Math.round(top) };
+    case 'top-right':
+      return { x: Math.round(Math.max(left, right)), y: Math.round(top) };
+    case 'bottom-left':
+      return { x: Math.round(left), y: Math.round(Math.max(top, bottom)) };
+    case 'bottom-right':
+    default:
+      return { x: Math.round(Math.max(left, right)), y: Math.round(Math.max(top, bottom)) };
+  }
+}
+
+export function resolvePresetSize(
+  preset: MiniPlayerPreset,
+  customWidth: number,
+  customHeight: number,
+  lockAspect: boolean,
+): { width: number; height: number } {
+  if (preset === 'custom') {
+    if (lockAspect) return clampAspect16x9(customWidth, customHeight);
+    return {
+      width: Math.max(240, Math.min(1280, Math.round(customWidth))),
+      height: Math.max(135, Math.min(720, Math.round(customHeight))),
+    };
+  }
+  return { width: MINIPLAYER_PRESETS[preset].width, height: MINIPLAYER_PRESETS[preset].height };
+}
+
+export class MiniPlayerManager {
+  public window: BrowserWindow | null = null;
+  private currentPayload: MiniPlayerPayload | null = null;
+  private isGhostMode = false;
+  private isHovered = false;
+  private onReturnCallback: ((payload: MiniPlayerPayload) => void) | null = null;
+  private onStatusChange: ((open: boolean, ghost: boolean) => void) | null = null;
+
+  constructor(
+    private storage: AppStorage,
+    private isDev: boolean,
+    private preloadPath: string,
+    private iconPath: string,
+  ) {}
+
+  public setCallbacks(
+    onReturn: (payload: MiniPlayerPayload) => void,
+    onStatus: (open: boolean, ghost: boolean) => void,
+  ): void {
+    this.onReturnCallback = onReturn;
+    this.onStatusChange = onStatus;
+  }
+
+  public isOpen(): boolean {
+    return this.window !== null && !this.window.isDestroyed();
+  }
+
+  public getGhostMode(): boolean {
+    return this.isGhostMode;
+  }
+
+  public open(payload: MiniPlayerPayload): void {
+    this.currentPayload = payload;
+    const mp = this.storage.settings.miniPlayer;
+
+    const size = payload.preset
+      ? resolvePresetSize(payload.preset, mp.customWidth, mp.customHeight, mp.lockAspectRatio)
+      : mp.lastWidth && mp.lastHeight
+        ? { width: mp.lastWidth, height: mp.lastHeight }
+        : resolvePresetSize(mp.defaultPreset, mp.customWidth, mp.customHeight, mp.lockAspectRatio);
+
+    if (this.isOpen() && this.window) {
+      if (payload.preset) {
+        this.applyPreset(payload.preset);
+      }
+      this.window.show();
+      this.window.webContents.send('miniplayer:load', payload);
+      this.window.focus();
+      this.onStatusChange?.(true, this.isGhostMode);
+      return;
+    }
+
+    const display = screen.getPrimaryDisplay();
+    const defaultPos = computeSnapPosition(display.workArea, size.width, size.height, mp.snapCorner);
+    const x = typeof mp.lastX === 'number' && !payload.preset ? mp.lastX : defaultPos.x;
+    const y = typeof mp.lastY === 'number' && !payload.preset ? mp.lastY : defaultPos.y;
+
+    this.window = new BrowserWindow({
+      width: size.width,
+      height: size.height,
+      minWidth: 240,
+      minHeight: 135,
+      x,
+      y,
+      frame: false,
+      resizable: true,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: mp.skipTaskbar,
+      alwaysOnTop: mp.alwaysOnTop,
+      backgroundColor: '#09090d',
+      icon: this.iconPath,
+      show: false,
+      webPreferences: {
+        preload: this.preloadPath,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        sandbox: false,
+      },
+    });
+
+    if (mp.alwaysOnTop) {
+      this.window.setAlwaysOnTop(true, 'screen-saver');
+    }
+    if (mp.lockAspectRatio) {
+      this.window.setAspectRatio(16 / 9);
+    }
+    this.isGhostMode = false;
+    this.applyEffectiveOpacity();
+
+    if (this.isDev) {
+      void this.window.loadURL('http://localhost:5173/miniplayer.html');
+    } else {
+      void this.window.loadFile(path.join(__dirname, '../dist/miniplayer.html'));
+    }
+
+    this.window.once('ready-to-show', () => {
+      this.window?.show();
+      this.onStatusChange?.(true, this.isGhostMode);
+    });
+
+    let saveTimer: NodeJS.Timeout | null = null;
+    const scheduleSaveBounds = () => {
+      if (saveTimer) clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => {
+        if (!this.isOpen() || !this.window) return;
+        const b = this.window.getBounds();
+        this.storage.updateSettings({
+          miniPlayer: {
+            ...this.storage.settings.miniPlayer,
+            lastX: b.x,
+            lastY: b.y,
+            lastWidth: b.width,
+            lastHeight: b.height,
+          },
+        });
+      }, 300);
+    };
+
+    this.window.on('resize', scheduleSaveBounds);
+    this.window.on('move', scheduleSaveBounds);
+
+    this.window.on('closed', () => {
+      this.window = null;
+      this.isGhostMode = false;
+      this.isHovered = false;
+      this.onStatusChange?.(false, false);
+    });
+  }
+
+  public getPendingPayload(): MiniPlayerPayload | null {
+    return this.currentPayload;
+  }
+
+  public applyPreset(preset: MiniPlayerPreset): { width: number; height: number } | null {
+    if (!this.isOpen() || !this.window) return null;
+    const mp = this.storage.settings.miniPlayer;
+    const { width, height } = resolvePresetSize(preset, mp.customWidth, mp.customHeight, mp.lockAspectRatio);
+    const bounds = this.window.getBounds();
+    const display = screen.getDisplayMatching(bounds);
+    const wa = display.workArea;
+    // Keep bottom-right corner anchored softly when resizing
+    let nx = bounds.x + bounds.width - width;
+    let ny = bounds.y + bounds.height - height;
+    nx = Math.max(wa.x + 8, Math.min(wa.x + wa.width - width - 8, nx));
+    ny = Math.max(wa.y + 8, Math.min(wa.y + wa.height - height - 8, ny));
+    this.window.setBounds({ x: Math.round(nx), y: Math.round(ny), width, height }, true);
+    this.storage.updateSettings({
+      miniPlayer: {
+        ...mp,
+        defaultPreset: preset,
+        lastWidth: width,
+        lastHeight: height,
+        lastX: Math.round(nx),
+        lastY: Math.round(ny),
+      },
+    });
+    return { width, height };
+  }
+
+  public setCustomSize(width: number, height: number): { width: number; height: number } | null {
+    const mp = this.storage.settings.miniPlayer;
+    const size = resolvePresetSize('custom', width, height, mp.lockAspectRatio);
+    this.storage.updateSettings({
+      miniPlayer: {
+        ...mp,
+        defaultPreset: 'custom',
+        customWidth: size.width,
+        customHeight: size.height,
+        lastWidth: size.width,
+        lastHeight: size.height,
+      },
+    });
+    if (this.isOpen() && this.window) {
+      const b = this.window.getBounds();
+      this.window.setBounds({ x: b.x, y: b.y, width: size.width, height: size.height }, true);
+    }
+    return size;
+  }
+
+  public snapToCorner(corner: SnapCorner): void {
+    if (!this.isOpen() || !this.window) return;
+    const b = this.window.getBounds();
+    const display = screen.getDisplayMatching(b);
+    const pos = computeSnapPosition(display.workArea, b.width, b.height, corner);
+    this.window.setPosition(pos.x, pos.y, true);
+    this.storage.updateSettings({
+      miniPlayer: {
+        ...this.storage.settings.miniPlayer,
+        snapCorner: corner,
+        lastX: pos.x,
+        lastY: pos.y,
+      },
+    });
+  }
+
+  public setOpacity(opacity: number): number {
+    const clamped = Math.max(0.35, Math.min(1, Number(opacity) || 1));
+    this.storage.updateSettings({
+      miniPlayer: {
+        ...this.storage.settings.miniPlayer,
+        opacity: clamped,
+      },
+    });
+    this.applyEffectiveOpacity();
+    return clamped;
+  }
+
+  public setHovered(hovered: boolean): void {
+    this.isHovered = hovered;
+    this.applyEffectiveOpacity();
+  }
+
+  private applyEffectiveOpacity(): void {
+    if (!this.isOpen() || !this.window) return;
+    const mp = this.storage.settings.miniPlayer;
+    const effective = this.isHovered && mp.fullOpacityOnHover && !this.isGhostMode ? 1 : mp.opacity;
+    this.window.setOpacity(Math.max(0.35, Math.min(1, effective)));
+  }
+
+  public setAlwaysOnTop(value: boolean): boolean {
+    this.storage.updateSettings({
+      miniPlayer: {
+        ...this.storage.settings.miniPlayer,
+        alwaysOnTop: value,
+      },
+    });
+    if (this.isOpen() && this.window) {
+      this.window.setAlwaysOnTop(value, value ? 'screen-saver' : 'normal');
+    }
+    return value;
+  }
+
+  public setLockAspectRatio(locked: boolean): boolean {
+    this.storage.updateSettings({
+      miniPlayer: {
+        ...this.storage.settings.miniPlayer,
+        lockAspectRatio: locked,
+      },
+    });
+    if (this.isOpen() && this.window) {
+      this.window.setAspectRatio(locked ? 16 / 9 : 0);
+    }
+    return locked;
+  }
+
+  public setGhostMode(enabled: boolean): boolean {
+    this.isGhostMode = enabled;
+    if (this.isOpen() && this.window) {
+      this.window.setIgnoreMouseEvents(enabled, { forward: true });
+      this.window.webContents.send('miniplayer:ghost', enabled);
+      this.applyEffectiveOpacity();
+    }
+    this.onStatusChange?.(this.isOpen(), this.isGhostMode);
+    return enabled;
+  }
+
+  public toggleGhostMode(): boolean {
+    return this.setGhostMode(!this.isGhostMode);
+  }
+
+  public returnToMain(payload: MiniPlayerPayload): void {
+    this.currentPayload = payload;
+    if (this.isOpen() && this.window) {
+      this.window.close();
+      this.window = null;
+    }
+    this.onReturnCallback?.(payload);
+  }
+
+  public close(): void {
+    if (this.isOpen() && this.window) {
+      this.window.close();
+      this.window = null;
+    }
+  }
+}

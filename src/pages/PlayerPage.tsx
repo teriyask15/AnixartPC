@@ -1,0 +1,839 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FastForward,
+  Maximize,
+  Minimize,
+  Pause,
+  PictureInPicture2,
+  Play,
+  RotateCcw,
+  RotateCw,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { AnixApi } from '../api/client';
+import type {
+  Anime4KPreset,
+  DubType,
+  Episode,
+  EpisodeSource,
+  MiniPlayerPreset,
+  ParsedVideoResult,
+  Release,
+} from '../api/types';
+import { useApp } from '../stores/appStore';
+import { VideoEngine, type VideoEngineHandle } from '../player/VideoEngine';
+
+function fmtTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+    : `${m}:${String(r).padStart(2, '0')}`;
+}
+
+interface PlayerPageProps {
+  release: Release;
+  initialTypeId?: number;
+  initialSourceId?: number;
+  initialEpisodeIndex?: number;
+  initialStartTime?: number;
+  initialPlaybackRate?: number;
+  localDownloadId?: string;
+  localTitle?: string;
+}
+
+const MINI_SIZES: Array<{ id: MiniPlayerPreset; label: string }> = [
+  { id: 'xs', label: 'XS 320×180' },
+  { id: 's', label: 'S 426×240' },
+  { id: 'm', label: 'M 560×315' },
+  { id: 'l', label: 'L 720×405' },
+  { id: 'xl', label: 'XL 960×540' },
+];
+
+const SPEED_OPTIONS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5];
+
+export const PlayerPage: React.FC<PlayerPageProps> = ({
+  release,
+  initialTypeId,
+  initialSourceId,
+  initialEpisodeIndex = 0,
+  initialStartTime = 0,
+  initialPlaybackRate = 1,
+  localDownloadId,
+  localTitle,
+}) => {
+  const { goBack, settings, updateSettings, saveProgress, activeAccount, openInMiniPlayer, toast } = useApp();
+  const engineRef = useRef<VideoEngineHandle | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  const [types, setTypes] = useState<DubType[]>([]);
+  const [selectedType, setSelectedType] = useState<DubType | null>(null);
+  const [sources, setSources] = useState<EpisodeSource[]>([]);
+  const [selectedSource, setSelectedSource] = useState<EpisodeSource | null>(null);
+  const [episodes, setEpisodes] = useState<Episode[]>([]);
+  const [epIndex, setEpIndex] = useState(initialEpisodeIndex);
+
+  const [parsed, setParsed] = useState<ParsedVideoResult | null>(null);
+  const [quality, setQuality] = useState(settings.defaultQuality);
+  const [streamUrl, setStreamUrl] = useState<string | null>(null);
+  const [streamType, setStreamType] = useState<'hls' | 'mp4' | 'iframe' | 'unknown'>('unknown');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [playing, setPlaying] = useState(false);
+  const [seekTarget, setSeekTarget] = useState(initialStartTime);
+  const [currentTime, setCurrentTime] = useState(initialStartTime);
+  const [duration, setDuration] = useState(0);
+  const [buffered, setBuffered] = useState(0);
+  const [volume, setVolume] = useState(settings.saveVolume ? settings.lastVolume : 0.8);
+  const [muted, setMuted] = useState(false);
+  const [rate, setRate] = useState(Math.max(0.25, Math.min(5, initialPlaybackRate)));
+  const [fullscreen, setFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [miniMenuOpen, setMiniMenuOpen] = useState(false);
+  const [autoNextTimer, setAutoNextTimer] = useState<number | null>(null);
+  const syncedHistoryRef = useRef<Set<string>>(new Set());
+  const syncedWatchedRef = useRef<Set<string>>(new Set());
+  const hideTimerRef = useRef<number | null>(null);
+
+  const title = localTitle || release.title_ru || release.title_original || 'Аниме';
+  const currentEp = episodes[epIndex];
+
+  // Offline local download mode
+  useEffect(() => {
+    if (!localDownloadId) return;
+    (async () => {
+      setLoading(true);
+      const url = await window.anix.buildLocalUrl(localDownloadId);
+      setStreamUrl(url);
+      setStreamType('mp4');
+      setLoading(false);
+    })();
+  }, [localDownloadId]);
+
+  // Load dubs
+  useEffect(() => {
+    if (localDownloadId) return;
+    let active = true;
+    (async () => {
+      const res = await AnixApi.episode.types(release.id);
+      if (!active) return;
+      const list = res?.types ?? [];
+      setTypes(list);
+      if (list.length > 0) {
+        const picked = list.find((t) => t.id === initialTypeId) ?? list.find((t) => t.pinned) ?? list[0];
+        setSelectedType(picked);
+      } else {
+        setError('Нет доступных озвучек');
+        setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [release.id, initialTypeId, localDownloadId]);
+
+  // Load sources
+  useEffect(() => {
+    if (localDownloadId || !selectedType) return;
+    let active = true;
+    (async () => {
+      const res = await AnixApi.episode.sources(release.id, selectedType.id);
+      if (!active) return;
+      const list = res?.sources ?? [];
+      setSources(list);
+      setSelectedSource(list.find((s) => s.id === initialSourceId) ?? list[0] ?? null);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [release.id, selectedType, initialSourceId, localDownloadId]);
+
+  // Load episodes
+  useEffect(() => {
+    if (localDownloadId || !selectedType || !selectedSource) return;
+    let active = true;
+    (async () => {
+      const res = await AnixApi.episode.list(release.id, selectedType.id, selectedSource.id);
+      if (!active) return;
+      const list = res?.episodes ?? [];
+      setEpisodes(list);
+      setEpIndex((prev) => Math.min(Math.max(0, prev), Math.max(0, list.length - 1)));
+    })();
+    return () => {
+      active = false;
+    };
+  }, [release.id, selectedType, selectedSource, localDownloadId]);
+
+  // Resolve active episode stream
+  useEffect(() => {
+    if (localDownloadId || !currentEp || !selectedSource) return;
+    let active = true;
+    setLoading(true);
+    setError('');
+    setAutoNextTimer(null);
+
+    (async () => {
+      try {
+        const res = await window.anix.parseVideo(currentEp.url, selectedSource.name);
+        if (!active) return;
+        setParsed(res);
+        if (res.qualities.length > 0) {
+          const picked =
+            res.qualities.find((q) => q.quality === quality) ||
+            res.qualities.find((q) => q.quality === settings.defaultQuality) ||
+            res.qualities.find((q) => q.quality === '720') ||
+            res.qualities[0];
+          setQuality(picked.quality);
+          const proxied = await window.anix.buildStreamUrl(picked.src, res.headers);
+          if (!active) return;
+          setStreamUrl(proxied);
+          setStreamType(picked.type === 'hls' ? 'hls' : 'mp4');
+        } else if (res.iframeFallback) {
+          setStreamUrl(res.iframeFallback);
+          setStreamType('iframe');
+        } else {
+          setError('Не удалось извлечь ссылку на видео');
+        }
+
+        // Update Discord RPC
+        if (settings.discordRpcEnabled) {
+          void window.anix.discord.setActivity({
+            details: title,
+            state: `${currentEp.name} • ${selectedType?.name || ''}`,
+            largeImageKey: release.image || 'anixart',
+            largeImageText: title,
+            startTimestamp: Date.now(),
+          });
+        }
+      } catch (err) {
+        if (active) setError(err instanceof Error ? err.message : 'Ошибка загрузки серии');
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [currentEp?.url, selectedSource?.id, localDownloadId]);
+
+  // Switch quality without losing timestamp
+  const changeQuality = async (qStr: string) => {
+    if (!parsed) return;
+    const item = parsed.qualities.find((q) => q.quality === qStr);
+    if (!item) return;
+    const savedTime = engineRef.current?.getCurrentTime() ?? currentTime;
+    setQuality(qStr);
+    setSeekTarget(savedTime);
+    const proxied = await window.anix.buildStreamUrl(item.src, parsed.headers);
+    setStreamUrl(proxied);
+    setStreamType(item.type === 'hls' ? 'hls' : 'mp4');
+    setCurrentTime(savedTime);
+  };
+
+  const syncHistoryNow = useCallback(
+    async (ep: Episode | undefined) => {
+      if (localDownloadId || !ep || !selectedSource || !settings.autoSyncWatched || !activeAccount) return;
+      const key = `${release.id}:${selectedSource.id}:${ep.position}`;
+      if (syncedHistoryRef.current.has(key)) return;
+      syncedHistoryRef.current.add(key);
+      try {
+        await AnixApi.bookmarks.addHistory(release.id, selectedSource.id, ep.position);
+      } catch {
+        syncedHistoryRef.current.delete(key);
+      }
+    },
+    [localDownloadId, selectedSource, settings.autoSyncWatched, activeAccount, release.id],
+  );
+
+  const syncWatchedNow = useCallback(
+    async (ep: Episode | undefined) => {
+      if (localDownloadId || !ep || !selectedSource || !settings.autoSyncWatched || !activeAccount) return;
+      const key = `${release.id}:${selectedSource.id}:${ep.position}`;
+      if (syncedWatchedRef.current.has(key)) return;
+      syncedWatchedRef.current.add(key);
+      try {
+        await Promise.all([
+          AnixApi.episode.watch(release.id, selectedSource.id, ep.position),
+          AnixApi.bookmarks.addHistory(release.id, selectedSource.id, ep.position),
+        ]);
+        syncedHistoryRef.current.add(key);
+        setEpisodes((prev) =>
+          prev.map((item) => (item.position === ep.position ? { ...item, is_watched: true } : item)),
+        );
+        toast('Серия отмечена просмотренной в Anixart', 'success');
+      } catch {
+        syncedWatchedRef.current.delete(key);
+      }
+    },
+    [localDownloadId, selectedSource, settings.autoSyncWatched, activeAccount, release.id, toast],
+  );
+
+  const flushProgress = useCallback(() => {
+    if (localDownloadId || !currentEp || !selectedType || !selectedSource) return;
+    const t = engineRef.current?.getCurrentTime() ?? 0;
+    const d = engineRef.current?.getDuration() ?? 0;
+    if (d <= 0) return;
+    void saveProgress({
+      releaseId: release.id,
+      releaseTitle: title,
+      releaseImage: release.image || '',
+      typeId: selectedType.id,
+      typeName: selectedType.name,
+      sourceId: selectedSource.id,
+      sourceName: selectedSource.name,
+      position: currentEp.position,
+      episodeName: currentEp.name,
+      episodeUrl: currentEp.url,
+      currentTime: t,
+      duration: d,
+      updatedAt: Date.now(),
+    });
+    if (t >= 3) void syncHistoryNow(currentEp);
+    if (t / d >= 0.85) void syncWatchedNow(currentEp);
+  }, [localDownloadId, currentEp, selectedType, selectedSource, release.id, release.image, title, saveProgress, syncHistoryNow, syncWatchedNow]);
+
+  // Auto-save progress & sync history (3s) + watched (85%) to Anixart (do NOT depend on currentTime/duration!)
+  useEffect(() => {
+    if (localDownloadId || !currentEp || !selectedType || !selectedSource || !playing) return;
+    const timer = window.setInterval(flushProgress, 5000);
+    return () => {
+      clearInterval(timer);
+      flushProgress();
+    };
+  }, [localDownloadId, currentEp, selectedType, selectedSource, playing, flushProgress]);
+
+  // Clear Discord RPC on exit
+  useEffect(() => {
+    return () => {
+      void window.anix.discord.setActivity(null);
+      void window.anix.window.setFullScreen(false);
+    };
+  }, []);
+
+  // Auto-next countdown
+  useEffect(() => {
+    if (autoNextTimer === null) return;
+    if (autoNextTimer <= 0) {
+      setAutoNextTimer(null);
+      if (epIndex < episodes.length - 1) setEpIndex((i) => i + 1);
+      return;
+    }
+    const t = window.setTimeout(() => setAutoNextTimer((n) => (n === null ? null : n - 1)), 1000);
+    return () => clearTimeout(t);
+  }, [autoNextTimer, epIndex, episodes.length]);
+
+  const detachToMini = useCallback(
+    async (preset?: MiniPlayerPreset) => {
+      if (!selectedType || !selectedSource || !episodes.length) return;
+      const t = engineRef.current?.getCurrentTime() ?? currentTime;
+      engineRef.current?.pause();
+      await openInMiniPlayer(
+        {
+          releaseId: release.id,
+          releaseTitle: title,
+          releaseImage: release.image,
+          typeId: selectedType.id,
+          typeName: selectedType.name,
+          sourceId: selectedSource.id,
+          sourceName: selectedSource.name,
+          episodes: episodes.map((e) => ({ position: e.position, name: e.name, url: e.url })),
+          episodeIndex: epIndex,
+          currentTime: t,
+          duration,
+          isPlaying: true,
+          volume: muted ? 0 : volume,
+          playbackRate: rate,
+          preferredQuality: quality,
+          localDownloadId,
+          preset,
+        },
+        preset,
+      );
+      setMiniMenuOpen(false);
+    },
+    [selectedType, selectedSource, episodes, currentTime, release, title, epIndex, duration, muted, volume, rate, quality, localDownloadId, openInMiniPlayer],
+  );
+
+  const toggleFullscreen = useCallback(async () => {
+    const next = !fullscreen;
+    setFullscreen(next);
+    await window.anix.window.setFullScreen(next);
+  }, [fullscreen]);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      switch (e.key.toLowerCase()) {
+        case ' ':
+          e.preventDefault();
+          engineRef.current?.togglePlay();
+          break;
+        case 'arrowleft':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) - 5);
+          break;
+        case 'arrowright':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + 5);
+          break;
+        case 's':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + settings.skipOpSeconds);
+          toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+          break;
+        case 'f':
+          void toggleFullscreen();
+          break;
+        case 'p':
+          void detachToMini();
+          break;
+        case 'm':
+          setMuted((m) => !m);
+          break;
+        case ',':
+        case '<': {
+          setRate((cur) => {
+            const idx = SPEED_OPTIONS.indexOf(cur);
+            const next = idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
+            toast(`Скорость: ${next}x`, 'info');
+            return next;
+          });
+          break;
+        }
+        case '.':
+        case '>': {
+          setRate((cur) => {
+            const idx = SPEED_OPTIONS.indexOf(cur);
+            const next = idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
+            toast(`Скорость: ${next}x`, 'info');
+            return next;
+          });
+          break;
+        }
+        case 'escape':
+          if (fullscreen) void toggleFullscreen();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [detachToMini, fullscreen, settings.skipOpSeconds, toast, toggleFullscreen]);
+
+  const wakeControls = () => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (playing && !miniMenuOpen) setControlsVisible(false);
+    }, 2800);
+  };
+
+  const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
+  const bufPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseMove={wakeControls}
+      onWheel={(e) => {
+        const next = Math.max(0, Math.min(1, volume + (e.deltaY < 0 ? 0.05 : -0.05)));
+        setVolume(next);
+        setMuted(next === 0);
+        if (settings.saveVolume) void updateSettings({ lastVolume: next });
+      }}
+      className={`${fullscreen ? 'fixed inset-0 z-50' : 'relative h-full'} w-full bg-black text-white overflow-hidden select-none`}
+    >
+      {/* Video Engine */}
+      {streamUrl && !error ? (
+        <VideoEngine
+          engineRef={engineRef}
+          src={streamUrl}
+          type={streamType}
+          startTime={seekTarget}
+          autoPlay
+          volume={muted ? 0 : volume}
+          playbackRate={rate}
+          anime4kPreset={settings.anime4kPreset}
+          ambientGlow={settings.ambientGlow}
+          brightness={settings.videoBrightness}
+          contrast={settings.videoContrast}
+          saturation={settings.videoSaturation}
+          onTimeUpdate={(t, d, b) => {
+            setCurrentTime(t);
+            setDuration(d);
+            setBuffered(b);
+          }}
+          onPlayState={setPlaying}
+          onEnded={() => {
+            void syncWatchedNow(currentEp);
+            if (settings.autoNextEpisode && epIndex < episodes.length - 1) {
+              setAutoNextTimer(5);
+            }
+          }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : (
+        <div className="w-full h-full flex items-center justify-center text-sm text-white/75">
+          {loading ? 'Получение видеопотока...' : error || 'Поток недоступен'}
+        </div>
+      )}
+
+      {/* Smart AniLibria opening skip pill */}
+      {parsed?.opening && currentTime >= parsed.opening.start && currentTime < parsed.opening.stop && (
+        <button
+          type="button"
+          onClick={() => engineRef.current?.seek(parsed.opening!.stop)}
+          className="absolute bottom-24 right-6 z-30 btn-primary px-4 py-2 text-xs shadow-2xl flex items-center gap-1.5"
+        >
+          <FastForward size={13} /> Пропустить опенинг
+        </button>
+      )}
+
+      {/* Auto-next overlay */}
+      {autoNextTimer !== null && (
+        <div className="absolute bottom-24 right-6 z-30 bg-black/85 border border-white/15 rounded-2xl p-4 flex items-center gap-4 shadow-2xl">
+          <div>
+            <div className="text-xs text-white/70">Следующая серия через {autoNextTimer}с</div>
+            <div className="text-sm font-semibold">{episodes[epIndex + 1]?.name}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setAutoNextTimer(null)}
+            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs cursor-pointer"
+          >
+            Отмена
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAutoNextTimer(null);
+              setEpIndex((i) => i + 1);
+            }}
+            className="btn-primary px-3 py-1.5 text-xs"
+          >
+            Включить
+          </button>
+        </div>
+      )}
+
+      {/* Controls Overlay */}
+      <div
+        className={`absolute inset-0 z-20 flex flex-col justify-between transition-opacity duration-200 ${
+          controlsVisible || !playing ? 'opacity-100' : 'opacity-0 pointer-events-none'
+        }`}
+        style={{
+          background:
+            'linear-gradient(to bottom, rgba(0,0,0,0.82) 0%, transparent 22%, transparent 68%, rgba(0,0,0,0.9) 100%)',
+        }}
+      >
+        {/* Top bar */}
+        <div className="flex items-center justify-between gap-4 p-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={goBack}
+              className="p-2 rounded-xl bg-black/50 hover:bg-white/20 cursor-pointer"
+              title="Назад"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <div className="min-w-0">
+              <div className="text-sm font-bold truncate">{title}</div>
+              <div className="text-xs text-white/70 truncate">
+                {currentEp?.name || ''} {selectedType ? `• ${selectedType.name}` : ''}{' '}
+                {selectedSource ? `(${selectedSource.name})` : ''}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Anime4K quick selector */}
+            <div className="hidden md:flex items-center gap-1 px-2 py-1 rounded-xl bg-black/55 border border-white/10 text-xs">
+              <Sparkles size={13} className={settings.anime4kPreset !== 'off' ? 'text-[var(--accent)]' : 'text-white/60'} />
+              <select
+                value={settings.anime4kPreset}
+                onChange={(e) => void updateSettings({ anime4kPreset: e.target.value as Anime4KPreset })}
+                className="bg-transparent outline-none text-xs cursor-pointer"
+                title="Anime4K WebGPU апскейлинг"
+              >
+                <option value="off" className="bg-zinc-900">Anime4K: Выкл</option>
+                <option value="modeA" className="bg-zinc-900">Anime4K: Fast (Mode A)</option>
+                <option value="modeB" className="bg-zinc-900">Anime4K: Balanced (Mode B)</option>
+                <option value="modeAA" className="bg-zinc-900">Anime4K: High (Mode AA)</option>
+                <option value="cnnM" className="bg-zinc-900">Anime4K: Restore CNN M</option>
+              </select>
+            </div>
+
+            {/* External Player */}
+            {streamUrl && streamType !== 'iframe' && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const res = await window.anix.external.launch({
+                    player: settings.externalPlayer,
+                    customPath: settings.externalPlayerPath,
+                    url: streamUrl,
+                    title: `${title} — ${currentEp?.name || ''}`,
+                  });
+                  if (res.ok) toast(`Запущено в ${res.playerName}`, 'success');
+                  else toast(res.error || 'Плеер не найден', 'error');
+                }}
+                title="Открыть во внешнем плеере (MPV/VLC)"
+                className="p-2 rounded-xl bg-black/55 hover:bg-white/20 border border-white/10 cursor-pointer"
+              >
+                <ExternalLink size={16} />
+              </button>
+            )}
+
+            {/* Mini-player detach with size preset menu */}
+            <div className="relative">
+              <div className="flex items-center">
+                <button
+                  type="button"
+                  onClick={() => void detachToMini()}
+                  title="Открепить в плавающий мини-плеер (P)"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-l-xl bg-[var(--accent)] hover:brightness-110 text-xs font-semibold cursor-pointer"
+                >
+                  <PictureInPicture2 size={14} /> Мини-плеер
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMiniMenuOpen((v) => !v)}
+                  title="Выбрать размер мини-плеера"
+                  className="px-1.5 py-1.5 rounded-r-xl bg-[var(--accent)] brightness-90 hover:brightness-110 text-xs cursor-pointer border-l border-white/25"
+                >
+                  ▾
+                </button>
+              </div>
+              {miniMenuOpen && (
+                <div className="absolute right-0 mt-1.5 w-40 rounded-xl bg-zinc-900/95 border border-white/15 p-1 shadow-2xl z-30">
+                  {MINI_SIZES.map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onClick={() => void detachToMini(sz.id)}
+                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs hover:bg-white/15 cursor-pointer"
+                    >
+                      {sz.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Center play/pause click area */}
+        <div className="flex-1 cursor-pointer" onClick={() => engineRef.current?.togglePlay()} />
+
+        {/* Bottom bar */}
+        <div className="p-4 space-y-2.5">
+          {/* Seekbar */}
+          <div
+            className="relative h-2 bg-white/25 rounded-full cursor-pointer"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+              if (duration > 0) engineRef.current?.seek(ratio * duration);
+            }}
+          >
+            <div className="absolute inset-y-0 left-0 bg-white/35 rounded-full" style={{ width: `${bufPct}%` }} />
+            <div className="absolute inset-y-0 left-0 bg-[var(--accent)] rounded-full" style={{ width: `${progressPct}%` }} />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={epIndex <= 0}
+                onClick={() => {
+                  setSeekTarget(0);
+                  setEpIndex((i) => Math.max(0, i - 1));
+                }}
+                className="p-2 rounded-lg hover:bg-white/15 disabled:opacity-30 cursor-pointer"
+              >
+                <ChevronLeft size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.togglePlay()}
+                className="p-2 rounded-xl bg-white/15 hover:bg-white/25 cursor-pointer"
+              >
+                {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+              </button>
+              <button
+                type="button"
+                disabled={epIndex >= episodes.length - 1}
+                onClick={() => {
+                  setSeekTarget(0);
+                  setEpIndex((i) => Math.min(episodes.length - 1, i + 1));
+                }}
+                className="p-2 rounded-lg hover:bg-white/15 disabled:opacity-30 cursor-pointer"
+              >
+                <ChevronRight size={18} />
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.seek(currentTime - 10)}
+                className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+                title="-10 сек"
+              >
+                <RotateCcw size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.seek(currentTime + 10)}
+                className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+                title="+10 сек"
+              >
+                <RotateCw size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.seek(currentTime + settings.skipOpSeconds)}
+                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-[var(--accent)] text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                title={`Пропуск опенинга (S)`}
+              >
+                <FastForward size={12} /> +{settings.skipOpSeconds}с
+              </button>
+
+              <span className="text-xs text-white/80 tabular-nums ml-2">
+                {fmtTime(currentTime)} / {fmtTime(duration)}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {/* Dub switcher */}
+              {types.length > 1 && (
+                <select
+                  value={selectedType?.id ?? ''}
+                  onChange={(e) => {
+                    const t = types.find((x) => x.id === Number(e.target.value));
+                    if (!t) return;
+                    const saved = engineRef.current?.getCurrentTime() ?? 0;
+                    setSeekTarget(saved);
+                    setSelectedType(t);
+                  }}
+                  title="Озвучка"
+                  className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer max-w-[130px]"
+                >
+                  {types.map((t) => (
+                    <option key={t.id} value={t.id} className="bg-zinc-900">
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Source switcher */}
+              {sources.length > 1 && (
+                <select
+                  value={selectedSource?.id ?? ''}
+                  onChange={(e) => {
+                    const s = sources.find((x) => x.id === Number(e.target.value));
+                    if (!s) return;
+                    const saved = engineRef.current?.getCurrentTime() ?? 0;
+                    setSeekTarget(saved);
+                    setSelectedSource(s);
+                  }}
+                  title="Источник"
+                  className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
+                >
+                  {sources.map((s) => (
+                    <option key={s.id} value={s.id} className="bg-zinc-900">
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Episode switcher */}
+              {episodes.length > 0 && (
+                <select
+                  value={epIndex}
+                  onChange={(e) => {
+                    setSeekTarget(0);
+                    setEpIndex(Number(e.target.value));
+                  }}
+                  className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
+                >
+                  {episodes.map((e, i) => (
+                    <option key={e.position} value={i} className="bg-zinc-900">
+                      {e.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Quality */}
+              {parsed && parsed.qualities.length > 1 && (
+                <select
+                  value={quality}
+                  onChange={(e) => void changeQuality(e.target.value)}
+                  className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
+                >
+                  {parsed.qualities.map((q) => (
+                    <option key={q.quality} value={q.quality} className="bg-zinc-900">
+                      {q.quality}p
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              {/* Speed */}
+              <select
+                value={rate}
+                onChange={(e) => setRate(Number(e.target.value))}
+                title="Скорость воспроизведения (< / >)"
+                className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
+              >
+                {SPEED_OPTIONS.map((r) => (
+                  <option key={r} value={r} className="bg-zinc-900">
+                    {r}x
+                  </option>
+                ))}
+              </select>
+
+              {/* Volume */}
+              <button type="button" onClick={() => setMuted((m) => !m)} className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer">
+                {muted || volume === 0 ? <VolumeX size={16} /> : <Volume2 size={16} />}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={muted ? 0 : volume}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setVolume(v);
+                  setMuted(v === 0);
+                  if (settings.saveVolume) void updateSettings({ lastVolume: v });
+                }}
+                className="w-20 accent-[var(--accent)] cursor-pointer"
+              />
+
+              <button
+                type="button"
+                onClick={() => void toggleFullscreen()}
+                className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
+                title="Полный экран (F)"
+              >
+                {fullscreen ? <Minimize size={17} /> : <Maximize size={17} />}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
