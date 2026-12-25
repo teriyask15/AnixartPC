@@ -34,6 +34,7 @@ export interface AppSettings {
   autoNextEpisode: boolean;
   autoSyncWatched: boolean;
   skipOpSeconds: number;
+  skipOpButtonLabel: string;
   rememberDub: boolean;
   anime4kPreset: Anime4KPreset;
   ambientGlow: boolean;
@@ -115,6 +116,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoNextEpisode: true,
   autoSyncWatched: true,
   skipOpSeconds: 85,
+  skipOpButtonLabel: 'Пропустить опенинг',
   rememberDub: true,
   anime4kPreset: 'off',
   ambientGlow: true,

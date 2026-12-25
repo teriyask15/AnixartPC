@@ -52,6 +52,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   autoNextEpisode: true,
   autoSyncWatched: true,
   skipOpSeconds: 85,
+  skipOpButtonLabel: 'Пропустить опенинг',
   rememberDub: true,
   anime4kPreset: 'off',
   ambientGlow: true,

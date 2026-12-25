@@ -81,6 +81,7 @@ export const MiniPlayerApp: React.FC = () => {
   const [activePreset, setActivePreset] = useState<MiniPlayerPreset>('m');
   const [ghostMode, setGhostMode] = useState(false);
   const [skipOpSec, setSkipOpSec] = useState(85);
+  const [skipOpLabel, setSkipOpLabel] = useState('Пропустить опенинг');
   const [accent, setAccent] = useState('#f43f5e');
   const [autoSyncWatched, setAutoSyncWatched] = useState(true);
   const [hasAccount, setHasAccount] = useState(false);
@@ -181,6 +182,7 @@ export const MiniPlayerApp: React.FC = () => {
       setOpacity(s.miniPlayer.opacity);
       setActivePreset(s.miniPlayer.defaultPreset);
       setSkipOpSec(s.skipOpSeconds || 85);
+      setSkipOpLabel(s.skipOpButtonLabel?.trim() || 'Пропустить опенинг');
       setAutoSyncWatched(Boolean(s.autoSyncWatched));
       setHasAccount(Boolean(acc.activeAccountId));
       setAccent(s.accentColor || '#f43f5e');
@@ -722,11 +724,21 @@ export const MiniPlayerApp: React.FC = () => {
               </button>
               <button
                 type="button"
-                title={`Пропуск опенинга +${skipOpSec}с (S)`}
-                onClick={() => engineRef.current?.seek(currentTime + skipOpSec)}
-                className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-[var(--accent)] text-[9px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0"
+                title={`Пропуск опенинга (+${skipOpSec}с, клавиша S)`}
+                onClick={(e) => {
+                  const cur = engineRef.current?.getCurrentTime() ?? currentTime;
+                  if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
+                    engineRef.current?.seek(parsed.opening.stop);
+                  } else {
+                    engineRef.current?.seek(cur + skipOpSec);
+                  }
+                  e.currentTarget.blur();
+                }}
+                className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-[var(--accent)] text-[9px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0 max-w-[146px]"
               >
-                <FastForward size={9} /> OP
+                <FastForward size={9} className="shrink-0" />
+                <span className="min-[480px]:hidden">OP</span>
+                <span className="hidden min-[480px]:inline truncate max-w-[130px]">{skipOpLabel}</span>
               </button>
               <span className="text-[10px] text-white/75 tabular-nums ml-1 truncate">
                 {fmtTime(currentTime)} / {fmtTime(duration)}

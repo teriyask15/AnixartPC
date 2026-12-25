@@ -30,6 +30,7 @@ export interface AppSettings {
   autoNextEpisode: boolean;
   autoSyncWatched: boolean;
   skipOpSeconds: number;
+  skipOpButtonLabel: string;
   rememberDub: boolean;
   anime4kPreset: Anime4KPreset;
   ambientGlow: boolean;

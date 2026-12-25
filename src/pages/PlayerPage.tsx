@@ -807,11 +807,22 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => engineRef.current?.seek(currentTime + settings.skipOpSeconds)}
-                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-[var(--accent)] text-xs font-semibold flex items-center gap-1 cursor-pointer"
-                title={`Пропуск опенинга (S)`}
+                onClick={(e) => {
+                  const cur = engineRef.current?.getCurrentTime() ?? currentTime;
+                  if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
+                    engineRef.current?.seek(parsed.opening.stop);
+                    toast('Опенинг пропущен', 'info');
+                  } else {
+                    engineRef.current?.seek(cur + settings.skipOpSeconds);
+                    toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+                  }
+                  e.currentTarget.blur();
+                }}
+                className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-[var(--accent)] text-xs font-semibold flex items-center gap-1 cursor-pointer max-w-[190px]"
+                title={`Пропуск опенинга (+${settings.skipOpSeconds}с, клавиша S)`}
               >
-                <FastForward size={12} /> +{settings.skipOpSeconds}с
+                <FastForward size={12} className="shrink-0" />
+                <span className="truncate">{settings.skipOpButtonLabel?.trim() || 'Пропустить опенинг'}</span>
               </button>
 
               <span className="text-xs text-white/80 tabular-nums ml-2">

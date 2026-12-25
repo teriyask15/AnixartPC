@@ -244,6 +244,35 @@ export const SettingsPage: React.FC = () => {
             </select>
           </label>
         </div>
+        <div className="space-y-2 text-xs">
+          <label className="block space-y-1">
+            <span className="text-[var(--text-secondary)]">Надпись кнопки пропуска опенинга</span>
+            <input
+              type="text"
+              maxLength={24}
+              value={settings.skipOpButtonLabel ?? ''}
+              onChange={(e) => void updateSettings({ skipOpButtonLabel: e.target.value })}
+              placeholder="Пропустить опенинг"
+              className="input-field w-full px-3 py-2 text-xs"
+            />
+          </label>
+          <div className="flex flex-wrap gap-1.5">
+            {['Пропустить опенинг', 'Пропустить', 'Скип OP', `+${settings.skipOpSeconds}с`].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => void updateSettings({ skipOpButtonLabel: preset })}
+                className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer transition-colors ${
+                  (settings.skipOpButtonLabel?.trim() || 'Пропустить опенинг') === preset
+                    ? 'bg-[var(--accent-soft)] border-[var(--accent)] text-[var(--accent)] font-semibold'
+                    : 'bg-[var(--bg-input)] border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text)]'
+                }`}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <label className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-input)]">
             <span>Автопереход к следующей серии</span>
