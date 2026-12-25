@@ -92,6 +92,7 @@ export class MiniPlayerManager {
   private currentPayload: MiniPlayerPayload | null = null;
   private isGhostMode = false;
   private isHovered = false;
+  private appliedOpacity = 1;
   private onReturnCallback: ((payload: MiniPlayerPayload) => void) | null = null;
   private onStatusChange: ((open: boolean, ghost: boolean) => void) | null = null;
 
@@ -133,16 +134,22 @@ export class MiniPlayerManager {
         this.applyPreset(payload.preset);
       }
       this.window.show();
-      this.window.webContents.send('miniplayer:load', payload);
+      if (!this.window.webContents.isLoading()) {
+        this.window.webContents.send('miniplayer:load', payload);
+      }
       this.window.focus();
       this.onStatusChange?.(true, this.isGhostMode);
       return;
     }
 
-    const display = screen.getPrimaryDisplay();
-    const defaultPos = computeSnapPosition(display.workArea, size.width, size.height, mp.snapCorner);
-    const x = typeof mp.lastX === 'number' && !payload.preset ? mp.lastX : defaultPos.x;
-    const y = typeof mp.lastY === 'number' && !payload.preset ? mp.lastY : defaultPos.y;
+    const primaryDisplay = screen.getPrimaryDisplay();
+    const defaultPos = computeSnapPosition(primaryDisplay.workArea, size.width, size.height, mp.snapCorner);
+    let x = typeof mp.lastX === 'number' && !payload.preset ? mp.lastX : defaultPos.x;
+    let y = typeof mp.lastY === 'number' && !payload.preset ? mp.lastY : defaultPos.y;
+    // Clamp saved position inside its matching display workArea so window can never spawn off-screen
+    const targetWa = screen.getDisplayMatching({ x, y, width: size.width, height: size.height }).workArea;
+    x = Math.round(Math.max(targetWa.x + 8, Math.min(targetWa.x + targetWa.width - size.width - 8, x)));
+    y = Math.round(Math.max(targetWa.y + 8, Math.min(targetWa.y + targetWa.height - size.height - 8, y)));
 
     this.window = new BrowserWindow({
       width: size.width,
@@ -176,6 +183,7 @@ export class MiniPlayerManager {
       this.window.setAspectRatio(16 / 9);
     }
     this.isGhostMode = false;
+    this.appliedOpacity = 1;
     this.applyEffectiveOpacity();
 
     if (this.isDev) {
@@ -227,22 +235,34 @@ export class MiniPlayerManager {
     const mp = this.storage.settings.miniPlayer;
     const { width, height } = resolvePresetSize(preset, mp.customWidth, mp.customHeight, mp.lockAspectRatio);
     const bounds = this.window.getBounds();
-    const display = screen.getDisplayMatching(bounds);
-    const wa = display.workArea;
-    // Keep bottom-right corner anchored softly when resizing
-    let nx = bounds.x + bounds.width - width;
-    let ny = bounds.y + bounds.height - height;
-    nx = Math.max(wa.x + 8, Math.min(wa.x + wa.width - width - 8, nx));
-    ny = Math.max(wa.y + 8, Math.min(wa.y + wa.height - height - 8, ny));
-    this.window.setBounds({ x: Math.round(nx), y: Math.round(ny), width, height }, true);
+    const wa = screen.getDisplayMatching(bounds).workArea;
+
+    // Smart edge anchoring based on which half of screen the window is currently in
+    const centerX = bounds.x + bounds.width / 2;
+    const centerY = bounds.y + bounds.height / 2;
+    const anchorRight = centerX > wa.x + wa.width / 2;
+    const anchorBottom = centerY > wa.y + wa.height / 2;
+
+    let nx = anchorRight ? bounds.x + bounds.width - width : bounds.x;
+    let ny = anchorBottom ? bounds.y + bounds.height - height : bounds.y;
+    nx = Math.round(Math.max(wa.x + 8, Math.min(wa.x + wa.width - width - 8, nx)));
+    ny = Math.round(Math.max(wa.y + 8, Math.min(wa.y + wa.height - height - 8, ny)));
+
+    // Temporarily release aspect ratio lock while resizing so Windows doesn't fight setBounds
+    this.window.setAspectRatio(0);
+    this.window.setBounds({ x: nx, y: ny, width, height }, false);
+    if (mp.lockAspectRatio) {
+      this.window.setAspectRatio(16 / 9);
+    }
+
     this.storage.updateSettings({
       miniPlayer: {
         ...mp,
         defaultPreset: preset,
         lastWidth: width,
         lastHeight: height,
-        lastX: Math.round(nx),
-        lastY: Math.round(ny),
+        lastX: nx,
+        lastY: ny,
       },
     });
     return { width, height };
@@ -263,7 +283,11 @@ export class MiniPlayerManager {
     });
     if (this.isOpen() && this.window) {
       const b = this.window.getBounds();
-      this.window.setBounds({ x: b.x, y: b.y, width: size.width, height: size.height }, true);
+      this.window.setAspectRatio(0);
+      this.window.setBounds({ x: b.x, y: b.y, width: size.width, height: size.height }, false);
+      if (mp.lockAspectRatio) {
+        this.window.setAspectRatio(16 / 9);
+      }
     }
     return size;
   }
@@ -273,7 +297,7 @@ export class MiniPlayerManager {
     const b = this.window.getBounds();
     const display = screen.getDisplayMatching(b);
     const pos = computeSnapPosition(display.workArea, b.width, b.height, corner);
-    this.window.setPosition(pos.x, pos.y, true);
+    this.window.setPosition(pos.x, pos.y, false);
     this.storage.updateSettings({
       miniPlayer: {
         ...this.storage.settings.miniPlayer,
@@ -304,8 +328,13 @@ export class MiniPlayerManager {
   private applyEffectiveOpacity(): void {
     if (!this.isOpen() || !this.window) return;
     const mp = this.storage.settings.miniPlayer;
-    const effective = this.isHovered && mp.fullOpacityOnHover && !this.isGhostMode ? 1 : mp.opacity;
-    this.window.setOpacity(Math.max(0.35, Math.min(1, effective)));
+    const effective = Math.max(
+      0.35,
+      Math.min(1, this.isHovered && mp.fullOpacityOnHover && !this.isGhostMode ? 1 : mp.opacity),
+    );
+    if (Math.abs(effective - this.appliedOpacity) < 0.005) return;
+    this.appliedOpacity = effective;
+    this.window.setOpacity(effective);
   }
 
   public setAlwaysOnTop(value: boolean): boolean {

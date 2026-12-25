@@ -49,6 +49,7 @@ const AppShell: React.FC = () => {
       case 'player':
         return (
           <PlayerPage
+            key={`player-${route.release.id}-${route.sessionId ?? 0}`}
             release={route.release}
             initialTypeId={route.typeId}
             initialSourceId={route.sourceId}

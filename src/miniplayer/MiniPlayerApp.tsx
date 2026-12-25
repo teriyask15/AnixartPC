@@ -4,14 +4,14 @@ import {
   ChevronRight,
   FastForward,
   Ghost,
+  Loader2,
   Lock,
   Maximize2,
   Pause,
   Pin,
   PinOff,
   Play,
-  RotateCcw,
-  RotateCw,
+  SlidersHorizontal,
   Unlock,
   Volume2,
   VolumeX,
@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { VideoEngine, type VideoEngineHandle } from '../player/VideoEngine';
 import { AnixApi } from '../api/client';
-import type { MiniPlayerPayload, MiniPlayerPreset, SnapCorner } from '../api/types';
+import type { MiniPlayerPayload, MiniPlayerPreset, ParsedVideoResult, SnapCorner } from '../api/types';
 
 const PRESETS: Array<{ id: MiniPlayerPreset; label: string; hint: string }> = [
   { id: 'xs', label: 'XS', hint: '320×180' },
@@ -51,9 +51,17 @@ function fmtTime(sec: number): string {
 
 export const MiniPlayerApp: React.FC = () => {
   const engineRef = useRef<VideoEngineHandle | null>(null);
+  const hideTimerRef = useRef<number | null>(null);
+  const seekBarRef = useRef<HTMLDivElement>(null);
+  const isSeekingRef = useRef(false);
+  const selectOpenRef = useRef(false);
+
   const [payload, setPayload] = useState<MiniPlayerPayload | null>(null);
+  const [parsed, setParsed] = useState<ParsedVideoResult | null>(null);
+  const [quality, setQuality] = useState('720');
   const [streamUrl, setStreamUrl] = useState<string | null>(null);
   const [streamType, setStreamType] = useState<'hls' | 'mp4' | 'iframe' | 'unknown'>('unknown');
+  const [seekTarget, setSeekTarget] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -65,10 +73,11 @@ export const MiniPlayerApp: React.FC = () => {
   const [muted, setMuted] = useState(false);
   const [rate, setRate] = useState(1);
 
-  const [hovered, setHovered] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(true);
   const [lockAspect, setLockAspect] = useState(true);
-  const [opacity, setOpacity] = useState(0.96);
+  const [opacity, setOpacity] = useState(1);
   const [activePreset, setActivePreset] = useState<MiniPlayerPreset>('m');
   const [ghostMode, setGhostMode] = useState(false);
   const [skipOpSec, setSkipOpSec] = useState(85);
@@ -79,12 +88,33 @@ export const MiniPlayerApp: React.FC = () => {
   const syncedHistoryRef = useRef<Set<string>>(new Set());
   const syncedWatchedRef = useRef<Set<string>>(new Set());
 
-  const loadEpisode = useCallback(async (p: MiniPlayerPayload, startAt?: number) => {
+  const scheduleHide = useCallback(() => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (!settingsOpen && !isSeekingRef.current && !selectOpenRef.current) {
+        setControlsVisible(false);
+      }
+    }, 2600);
+  }, [settingsOpen]);
+
+  const wakeControls = useCallback(() => {
+    setControlsVisible(true);
+    scheduleHide();
+  }, [scheduleHide]);
+
+  const loadEpisode = useCallback(async (p: MiniPlayerPayload, startAt = 0) => {
     setLoading(true);
     setError('');
+    setStreamUrl(null);
+    setParsed(null);
     setPayload(p);
     setVolume(p.volume ?? 0.8);
     setRate(Math.max(0.25, Math.min(5, p.playbackRate ?? 1)));
+    setSeekTarget(startAt);
+    setCurrentTime(startAt);
+    setDuration(p.duration ?? 0);
+    setBuffered(0);
+
     const epForKey = p.episodes[p.episodeIndex];
     const key = epForKey ? `${p.releaseId}:${p.sourceId}:${epForKey.position}` : '';
     setEpSynced(Boolean(key && syncedWatchedRef.current.has(key)));
@@ -103,23 +133,22 @@ export const MiniPlayerApp: React.FC = () => {
         setLoading(false);
         return;
       }
-      const parsed = await window.anix.parseVideo(ep.url, p.sourceName);
-      if (parsed.qualities.length > 0) {
+      const res = await window.anix.parseVideo(ep.url, p.sourceName);
+      setParsed(res);
+      if (res.qualities.length > 0) {
         const q =
-          parsed.qualities.find((x) => x.quality === p.preferredQuality) ||
-          parsed.qualities.find((x) => x.quality === '720') ||
-          parsed.qualities[0];
-        const proxied = await window.anix.buildStreamUrl(q.src, parsed.headers);
+          res.qualities.find((x) => x.quality === p.preferredQuality) ||
+          res.qualities.find((x) => x.quality === '720') ||
+          res.qualities[0];
+        setQuality(q.quality);
+        const proxied = await window.anix.buildStreamUrl(q.src, res.headers);
         setStreamUrl(proxied);
         setStreamType(q.type === 'hls' ? 'hls' : 'mp4');
-      } else if (parsed.iframeFallback) {
-        setStreamUrl(parsed.iframeFallback);
+      } else if (res.iframeFallback) {
+        setStreamUrl(res.iframeFallback);
         setStreamType('iframe');
       } else {
         setError('Не удалось получить видеопоток');
-      }
-      if (typeof startAt === 'number') {
-        setCurrentTime(startAt);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Ошибка загрузки потока');
@@ -127,6 +156,18 @@ export const MiniPlayerApp: React.FC = () => {
       setLoading(false);
     }
   }, []);
+
+  const changeQuality = async (qStr: string) => {
+    if (!parsed) return;
+    const item = parsed.qualities.find((x) => x.quality === qStr);
+    if (!item) return;
+    const saved = engineRef.current?.getCurrentTime() ?? currentTime;
+    setQuality(qStr);
+    setSeekTarget(saved);
+    const proxied = await window.anix.buildStreamUrl(item.src, parsed.headers);
+    setStreamUrl(proxied);
+    setStreamType(item.type === 'hls' ? 'hls' : 'mp4');
+  };
 
   // Init settings + account + payload
   useEffect(() => {
@@ -153,11 +194,29 @@ export const MiniPlayerApp: React.FC = () => {
       void loadEpisode(p, p.currentTime);
     });
     const unsubGhost = window.anix.miniplayer.onGhost((g) => setGhostMode(g));
+    const onBlur = () => {
+      if (!settingsOpen) {
+        setControlsVisible(false);
+      }
+    };
+    window.addEventListener('blur', onBlur);
     return () => {
       unsubLoad();
       unsubGhost();
+      window.removeEventListener('blur', onBlur);
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
-  }, [loadEpisode]);
+  }, [loadEpisode, settingsOpen]);
+
+  // Keep controls visible whenever paused or settings popover open
+  useEffect(() => {
+    if (!playing || settingsOpen || loading || error) {
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+      setControlsVisible(true);
+    } else {
+      scheduleHide();
+    }
+  }, [playing, settingsOpen, loading, error, scheduleHide]);
 
   const syncHistoryNow = useCallback(
     async (p: MiniPlayerPayload) => {
@@ -224,7 +283,6 @@ export const MiniPlayerApp: React.FC = () => {
     if (cur / dur >= 0.85) void syncWatchedNow(payload);
   }, [payload, syncHistoryNow, syncWatchedNow]);
 
-  // Save local progress every 5 seconds & auto-sync history (3s) + watched (85%) (do NOT depend on currentTime/duration!)
   useEffect(() => {
     if (!payload || !playing) return;
     const t = window.setInterval(flushProgress, 5000);
@@ -246,33 +304,107 @@ export const MiniPlayerApp: React.FC = () => {
     });
   };
 
-  const switchEpisode = (delta: number) => {
-    if (!payload) return;
-    const nextIdx = payload.episodeIndex + delta;
-    if (nextIdx < 0 || nextIdx >= payload.episodes.length) return;
-    void loadEpisode({ ...payload, episodeIndex: nextIdx, currentTime: 0 }, 0);
+  const switchEpisode = useCallback(
+    (delta: number) => {
+      if (!payload) return;
+      const nextIdx = payload.episodeIndex + delta;
+      if (nextIdx < 0 || nextIdx >= payload.episodes.length) return;
+      void loadEpisode({ ...payload, episodeIndex: nextIdx, currentTime: 0 }, 0);
+    },
+    [payload, loadEpisode],
+  );
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT') return;
+      switch (e.key.toLowerCase()) {
+        case ' ':
+          e.preventDefault();
+          engineRef.current?.togglePlay();
+          wakeControls();
+          break;
+        case 'arrowleft':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) - 5);
+          wakeControls();
+          break;
+        case 'arrowright':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + 5);
+          wakeControls();
+          break;
+        case 's':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + skipOpSec);
+          wakeControls();
+          break;
+        case 'm':
+          setMuted((m) => !m);
+          wakeControls();
+          break;
+        case 'n':
+          switchEpisode(1);
+          break;
+        case 'b':
+          switchEpisode(-1);
+          break;
+        case ',':
+        case '<':
+          setRate((cur) => {
+            const idx = SPEED_OPTIONS.indexOf(cur);
+            return idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
+          });
+          wakeControls();
+          break;
+        case '.':
+        case '>':
+          setRate((cur) => {
+            const idx = SPEED_OPTIONS.indexOf(cur);
+            return idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
+          });
+          wakeControls();
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [skipOpSec, switchEpisode, wakeControls]);
+
+  // Smooth pointer drag-scrubbing on seekbar
+  const seekAtClientX = (clientX: number) => {
+    const bar = seekBarRef.current;
+    if (!bar || duration <= 0) return;
+    const r = bar.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    const target = ratio * duration;
+    setCurrentTime(target);
+    engineRef.current?.seek(target);
   };
 
   const currentEp = payload?.episodes[payload.episodeIndex];
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
+  const showOverlay = (controlsVisible || !playing || settingsOpen || loading || Boolean(error)) && !ghostMode;
 
   return (
     <div
       style={{ '--accent': accent } as React.CSSProperties}
       className="relative w-screen h-screen bg-black overflow-hidden text-white"
+      onMouseMove={wakeControls}
       onMouseEnter={() => {
-        setHovered(true);
-        void window.anix.miniplayer.setHovered(true);
+        if (opacity < 1) void window.anix.miniplayer.setHovered(true);
+        wakeControls();
       }}
       onMouseLeave={() => {
-        setHovered(false);
-        void window.anix.miniplayer.setHovered(false);
+        if (opacity < 1) void window.anix.miniplayer.setHovered(false);
+        if (playing && !settingsOpen && !isSeekingRef.current && !selectOpenRef.current) {
+          scheduleHide();
+        }
       }}
       onWheel={(e) => {
         const next = Math.max(0, Math.min(1, volume + (e.deltaY < 0 ? 0.05 : -0.05)));
         setVolume(next);
         setMuted(next === 0);
+        wakeControls();
       }}
     >
       {/* Video Surface */}
@@ -281,12 +413,12 @@ export const MiniPlayerApp: React.FC = () => {
           engineRef={engineRef}
           src={streamUrl}
           type={streamType}
-          startTime={payload?.currentTime ?? 0}
+          startTime={seekTarget}
           autoPlay={payload?.isPlaying ?? true}
           volume={muted ? 0 : volume}
           playbackRate={rate}
           onTimeUpdate={(t, d, b) => {
-            setCurrentTime(t);
+            if (!isSeekingRef.current) setCurrentTime(t);
             setDuration(d);
             setBuffered(b);
           }}
@@ -298,94 +430,54 @@ export const MiniPlayerApp: React.FC = () => {
           onError={(msg) => setError(msg)}
         />
       ) : (
-        <div className="w-full h-full flex items-center justify-center text-xs text-white/70 px-4 text-center">
-          {loading ? 'Загрузка видео...' : error || 'Нет активного видео'}
+        <div className="w-full h-full flex flex-col items-center justify-center gap-2 text-xs text-white/75 px-4 text-center">
+          {loading ? (
+            <>
+              <Loader2 size={22} className="animate-spin text-[var(--accent)]" />
+              <span>Загрузка видео...</span>
+            </>
+          ) : (
+            <span>{error || 'Нет активного видео'}</span>
+          )}
         </div>
       )}
 
       {/* Ghost mode indicator badge */}
       {ghostMode && (
-        <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/20 text-[10px] font-semibold pointer-events-none">
-          Ghost (Ctrl+Shift+G)
+        <div className="absolute top-2 left-2 px-2 py-0.5 rounded bg-black/75 border border-white/20 text-[10px] font-semibold pointer-events-none z-20">
+          Ghost • Ctrl+Shift+G
         </div>
       )}
 
-      {/* Auto-hiding Control Overlay */}
+      {/* Controls Overlay */}
       <div
         className={`absolute inset-0 z-10 flex flex-col justify-between transition-opacity duration-200 ${
-          hovered && !ghostMode ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          showOverlay ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
         style={{
           background:
-            'linear-gradient(to bottom, rgba(0,0,0,0.82) 0%, transparent 28%, transparent 62%, rgba(0,0,0,0.88) 100%)',
+            'linear-gradient(to bottom, rgba(0,0,0,0.82) 0%, transparent 24%, transparent 66%, rgba(0,0,0,0.9) 100%)',
         }}
       >
-        {/* Top bar: Drag handle + Title + Size Presets + Window actions */}
-        <div className="flex flex-col gap-1 p-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="app-drag flex-1 min-w-0 cursor-move">
-              <div className="text-[11px] font-semibold truncate drop-shadow">
-                {payload?.releaseTitle || 'Anixart Мини-плеер'}
-              </div>
-              <div className="text-[10px] text-white/70 truncate flex items-center gap-1.5">
-                <span className="truncate">{currentEp ? `${currentEp.name} • ${payload?.typeName}` : ''}</span>
-                {epSynced && <span className="text-emerald-400 font-semibold shrink-0">✓ Синхр.</span>}
-              </div>
-            </div>
-
-            <div className="app-no-drag flex items-center gap-0.5 shrink-0">
-              <button
-                type="button"
-                title={alwaysOnTop ? 'Поверх окон: ВКЛ' : 'Поверх окон: ВЫКЛ'}
-                onClick={async () => {
-                  const next = await window.anix.miniplayer.setAlwaysOnTop(!alwaysOnTop);
-                  setAlwaysOnTop(next);
-                }}
-                className={`p-1 rounded hover:bg-white/20 cursor-pointer ${alwaysOnTop ? 'text-[var(--accent)]' : 'text-white/70'}`}
-              >
-                {alwaysOnTop ? <Pin size={13} /> : <PinOff size={13} />}
-              </button>
-              <button
-                type="button"
-                title={lockAspect ? 'Пропорции 16:9: ВКЛ' : 'Свободный размер'}
-                onClick={async () => {
-                  const next = await window.anix.miniplayer.setLockAspectRatio(!lockAspect);
-                  setLockAspect(next);
-                }}
-                className={`p-1 rounded hover:bg-white/20 cursor-pointer ${lockAspect ? 'text-[var(--accent)]' : 'text-white/70'}`}
-              >
-                {lockAspect ? <Lock size={12} /> : <Unlock size={12} />}
-              </button>
-              <button
-                type="button"
-                title="Сквозной режим Ghost (Ctrl+Shift+G)"
-                onClick={() => void window.anix.miniplayer.setGhostMode(true)}
-                className="p-1 rounded hover:bg-white/20 text-white/80 cursor-pointer"
-              >
-                <Ghost size={13} />
-              </button>
-              <button
-                type="button"
-                title="Вернуть в основное окно"
-                onClick={handleReturnToMain}
-                className="p-1 rounded hover:bg-white/20 text-white/85 cursor-pointer"
-              >
-                <Maximize2 size={13} />
-              </button>
-              <button
-                type="button"
-                title="Закрыть мини-плеер"
-                onClick={() => void window.anix.miniplayer.close()}
-                className="p-1 rounded hover:bg-rose-600 text-white/85 cursor-pointer"
-              >
-                <X size={13} />
-              </button>
-            </div>
+        {/* Top Bar — single compact 34px row */}
+        <div className="flex items-center justify-between gap-1.5 px-2 h-[34px] shrink-0">
+          <div className="app-drag flex-1 min-w-0 h-full flex items-center gap-1.5 cursor-move">
+            <span className="text-[11px] font-semibold truncate drop-shadow">
+              {payload?.releaseTitle || 'Anixart Мини-плеер'}
+            </span>
+            {currentEp && (
+              <span className="text-[10px] text-white/65 truncate hidden min-[380px]:inline shrink-0">
+                • {currentEp.name}
+              </span>
+            )}
+            {epSynced && (
+              <span className="text-[9px] text-emerald-400 font-bold shrink-0">✓</span>
+            )}
           </div>
 
-          {/* Size Presets + Corner Snap + Opacity */}
-          <div className="app-no-drag flex flex-wrap items-center gap-1.5 text-[10px]">
-            <div className="flex items-center gap-0.5 bg-black/55 rounded-md p-0.5 border border-white/10">
+          <div className="app-no-drag flex items-center gap-0.5 shrink-0">
+            {/* Inline quick size presets when wide enough */}
+            <div className="hidden min-[490px]:flex items-center gap-0.5 bg-black/50 rounded-md p-0.5 border border-white/10 mr-1">
               {PRESETS.map((pr) => (
                 <button
                   key={pr.id}
@@ -395,7 +487,7 @@ export const MiniPlayerApp: React.FC = () => {
                     setActivePreset(pr.id);
                     await window.anix.miniplayer.applyPreset(pr.id);
                   }}
-                  className={`px-1.5 py-0.5 rounded font-semibold cursor-pointer transition-colors ${
+                  className={`px-1.5 py-0.5 rounded text-[9px] font-bold cursor-pointer transition-colors ${
                     activePreset === pr.id ? 'bg-[var(--accent)] text-white' : 'text-white/75 hover:bg-white/15'
                   }`}
                 >
@@ -404,122 +496,254 @@ export const MiniPlayerApp: React.FC = () => {
               ))}
             </div>
 
-            <div className="flex items-center gap-0.5 bg-black/55 rounded-md p-0.5 border border-white/10">
-              {CORNERS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  title={c.title}
-                  onClick={() => void window.anix.miniplayer.snapToCorner(c.id)}
-                  className="px-1 py-0.5 rounded text-white/80 hover:bg-white/20 cursor-pointer"
-                >
-                  {c.label}
-                </button>
-              ))}
-            </div>
-
-            <label className="flex items-center gap-1 bg-black/55 rounded-md px-1.5 py-0.5 border border-white/10 ml-auto">
-              <span className="text-white/60">Прозр.</span>
-              <input
-                type="range"
-                min={0.35}
-                max={1}
-                step={0.05}
-                value={opacity}
-                onChange={async (e) => {
-                  const v = Number(e.target.value);
-                  setOpacity(v);
-                  await window.anix.miniplayer.setOpacity(v);
-                }}
-                className="w-12 h-1 accent-[var(--accent)] cursor-pointer"
-              />
-            </label>
+            <button
+              type="button"
+              title="Размер, угол, прозрачность и режим окна"
+              onClick={() => setSettingsOpen((v) => !v)}
+              className={`p-1 rounded hover:bg-white/20 cursor-pointer ${settingsOpen ? 'bg-white/20 text-[var(--accent)]' : 'text-white/85'}`}
+            >
+              <SlidersHorizontal size={13} />
+            </button>
+            <button
+              type="button"
+              title="Вернуть в основное окно"
+              onClick={handleReturnToMain}
+              className="p-1 rounded hover:bg-white/20 text-white/85 cursor-pointer"
+            >
+              <Maximize2 size={13} />
+            </button>
+            <button
+              type="button"
+              title="Закрыть мини-плеер"
+              onClick={() => void window.anix.miniplayer.close()}
+              className="p-1 rounded hover:bg-rose-600 text-white/85 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
           </div>
         </div>
 
-        {/* Center Play/Pause click area */}
+        {/* Center Play/Pause click area + Settings Popover */}
         <div
-          className="flex-1 flex items-center justify-center cursor-pointer"
-          onClick={() => engineRef.current?.togglePlay()}
-        />
+          className="flex-1 relative flex items-center justify-center cursor-pointer"
+          onClick={() => {
+            if (settingsOpen) {
+              setSettingsOpen(false);
+              return;
+            }
+            engineRef.current?.togglePlay();
+          }}
+        >
+          {!playing && !loading && !error && !settingsOpen && (
+            <div className="w-10 h-10 rounded-full bg-black/60 border border-white/20 flex items-center justify-center pointer-events-none">
+              <Play size={18} fill="currentColor" className="ml-0.5" />
+            </div>
+          )}
 
-        {/* Bottom controls */}
-        <div className="app-no-drag p-2 space-y-1.5">
-          {/* Seekbar */}
+          {settingsOpen && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="app-no-drag bg-zinc-950/95 border border-white/15 rounded-xl p-2.5 shadow-2xl space-y-2 w-[260px] max-w-[92vw] text-[10px] cursor-default"
+            >
+              {/* Size presets */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-white/60">Размер</span>
+                <div className="flex items-center gap-0.5">
+                  {PRESETS.map((pr) => (
+                    <button
+                      key={pr.id}
+                      type="button"
+                      title={pr.hint}
+                      onClick={async () => {
+                        setActivePreset(pr.id);
+                        await window.anix.miniplayer.applyPreset(pr.id);
+                      }}
+                      className={`px-1.5 py-0.5 rounded font-bold cursor-pointer ${
+                        activePreset === pr.id ? 'bg-[var(--accent)] text-white' : 'bg-white/10 text-white/80 hover:bg-white/20'
+                      }`}
+                    >
+                      {pr.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Corner snap */}
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-white/60">Угол</span>
+                <div className="flex items-center gap-0.5">
+                  {CORNERS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      title={c.title}
+                      onClick={() => void window.anix.miniplayer.snapToCorner(c.id)}
+                      className="px-2 py-0.5 rounded bg-white/10 text-white/85 hover:bg-white/20 cursor-pointer"
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Opacity */}
+              <label className="flex items-center justify-between gap-2">
+                <span className="text-white/60">Прозрачн. {Math.round(opacity * 100)}%</span>
+                <input
+                  type="range"
+                  min={0.35}
+                  max={1}
+                  step={0.05}
+                  value={opacity}
+                  onChange={async (e) => {
+                    const v = Number(e.target.value);
+                    setOpacity(v);
+                    await window.anix.miniplayer.setOpacity(v);
+                  }}
+                  className="w-28 h-1 accent-[var(--accent)] cursor-pointer"
+                />
+              </label>
+
+              {/* Toggles */}
+              <div className="flex items-center gap-1 pt-0.5">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = await window.anix.miniplayer.setAlwaysOnTop(!alwaysOnTop);
+                    setAlwaysOnTop(next);
+                  }}
+                  className={`flex-1 py-1 rounded flex items-center justify-center gap-1 cursor-pointer ${
+                    alwaysOnTop ? 'bg-[var(--accent)]/25 text-[var(--accent)] border border-[var(--accent)]/50' : 'bg-white/10 text-white/75'
+                  }`}
+                >
+                  {alwaysOnTop ? <Pin size={11} /> : <PinOff size={11} />} Поверх
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const next = await window.anix.miniplayer.setLockAspectRatio(!lockAspect);
+                    setLockAspect(next);
+                  }}
+                  className={`flex-1 py-1 rounded flex items-center justify-center gap-1 cursor-pointer ${
+                    lockAspect ? 'bg-[var(--accent)]/25 text-[var(--accent)] border border-[var(--accent)]/50' : 'bg-white/10 text-white/75'
+                  }`}
+                >
+                  {lockAspect ? <Lock size={11} /> : <Unlock size={11} />} 16:9
+                </button>
+                <button
+                  type="button"
+                  title="Сквозные клики (выход: Ctrl+Shift+G)"
+                  onClick={() => {
+                    setSettingsOpen(false);
+                    void window.anix.miniplayer.setGhostMode(true);
+                  }}
+                  className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 text-white/85 flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Ghost size={11} /> Ghost
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Bottom Controls */}
+        <div className="app-no-drag px-2 pb-2 pt-1 space-y-1 shrink-0">
+          {/* Draggable Seekbar */}
           <div
-            className="relative h-1.5 bg-white/25 rounded-full cursor-pointer group/seek"
-            onClick={(e) => {
-              const r = e.currentTarget.getBoundingClientRect();
-              const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-              if (duration > 0) engineRef.current?.seek(ratio * duration);
+            ref={seekBarRef}
+            className="relative h-2 flex items-center cursor-pointer group/seek"
+            onPointerDown={(e) => {
+              isSeekingRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              seekAtClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
+              if (isSeekingRef.current) seekAtClientX(e.clientX);
+            }}
+            onPointerUp={(e) => {
+              isSeekingRef.current = false;
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {}
             }}
           >
-            <div className="absolute inset-y-0 left-0 bg-white/35 rounded-full" style={{ width: `${bufPct}%` }} />
-            <div className="absolute inset-y-0 left-0 bg-[var(--accent)] rounded-full" style={{ width: `${progressPct}%` }} />
+            <div className="w-full h-1 bg-white/25 rounded-full relative overflow-hidden group-hover/seek:h-1.5 transition-[height]">
+              <div className="absolute inset-y-0 left-0 bg-white/35 rounded-full" style={{ width: `${bufPct}%` }} />
+              <div className="absolute inset-y-0 left-0 bg-[var(--accent)] rounded-full" style={{ width: `${progressPct}%` }} />
+            </div>
           </div>
 
-          <div className="flex items-center justify-between gap-2 text-[11px]">
-            <div className="flex items-center gap-1">
+          <div className="flex items-center justify-between gap-1 text-[10px]">
+            <div className="flex items-center gap-0.5 min-w-0">
               <button
                 type="button"
-                title="Предыдущая серия"
+                title="Предыдущая серия (B)"
                 onClick={() => switchEpisode(-1)}
                 disabled={!payload || payload.episodeIndex <= 0}
-                className="p-1 rounded hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                className="p-1 rounded hover:bg-white/20 disabled:opacity-30 cursor-pointer shrink-0"
               >
                 <ChevronLeft size={14} />
               </button>
               <button
                 type="button"
-                title="Воспроизвести / Пауза"
+                title="Пауза / Воспроизведение (Space)"
                 onClick={() => engineRef.current?.togglePlay()}
-                className="p-1 rounded bg-white/15 hover:bg-white/25 cursor-pointer"
+                className="p-1 rounded bg-white/15 hover:bg-white/25 cursor-pointer shrink-0"
               >
-                {playing ? <Pause size={13} fill="currentColor" /> : <Play size={13} fill="currentColor" />}
+                {playing ? <Pause size={12} fill="currentColor" /> : <Play size={12} fill="currentColor" />}
               </button>
               <button
                 type="button"
-                title="Следующая серия"
+                title="Следующая серия (N)"
                 onClick={() => switchEpisode(1)}
                 disabled={!payload || payload.episodeIndex >= payload.episodes.length - 1}
-                className="p-1 rounded hover:bg-white/20 disabled:opacity-30 cursor-pointer"
+                className="p-1 rounded hover:bg-white/20 disabled:opacity-30 cursor-pointer shrink-0"
               >
                 <ChevronRight size={14} />
               </button>
               <button
                 type="button"
-                title="-10 сек"
-                onClick={() => engineRef.current?.seek(currentTime - 10)}
-                className="p-1 rounded hover:bg-white/20 cursor-pointer"
-              >
-                <RotateCcw size={12} />
-              </button>
-              <button
-                type="button"
-                title="+10 сек"
-                onClick={() => engineRef.current?.seek(currentTime + 10)}
-                className="p-1 rounded hover:bg-white/20 cursor-pointer"
-              >
-                <RotateCw size={12} />
-              </button>
-              <button
-                type="button"
-                title={`Пропуск опенинга (+${skipOpSec}с)`}
+                title={`Пропуск опенинга +${skipOpSec}с (S)`}
                 onClick={() => engineRef.current?.seek(currentTime + skipOpSec)}
-                className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-[var(--accent)] text-[10px] font-semibold flex items-center gap-0.5 cursor-pointer"
+                className="px-1.5 py-0.5 rounded bg-white/15 hover:bg-[var(--accent)] text-[9px] font-bold flex items-center gap-0.5 cursor-pointer shrink-0"
               >
-                <FastForward size={10} /> OP
+                <FastForward size={9} /> OP
               </button>
-              <span className="text-[10px] text-white/75 tabular-nums ml-1">
+              <span className="text-[10px] text-white/75 tabular-nums ml-1 truncate">
                 {fmtTime(currentTime)} / {fmtTime(duration)}
               </span>
             </div>
 
-            <div className="flex items-center gap-1">
+            <div className="flex items-center gap-1 shrink-0">
+              {parsed && parsed.qualities.length > 1 && (
+                <select
+                  value={quality}
+                  onFocus={() => { selectOpenRef.current = true; }}
+                  onBlur={() => { selectOpenRef.current = false; }}
+                  onChange={(e) => {
+                    selectOpenRef.current = false;
+                    void changeQuality(e.target.value);
+                  }}
+                  title="Качество"
+                  className="hidden min-[430px]:inline bg-black/60 border border-white/15 rounded px-1 py-0.5 text-[10px] outline-none cursor-pointer"
+                >
+                  {parsed.qualities.map((q) => (
+                    <option key={q.quality} value={q.quality} className="bg-zinc-900">
+                      {q.quality}p
+                    </option>
+                  ))}
+                </select>
+              )}
+
               <select
                 value={rate}
-                onChange={(e) => setRate(Number(e.target.value))}
-                title="Скорость воспроизведения"
+                onFocus={() => { selectOpenRef.current = true; }}
+                onBlur={() => { selectOpenRef.current = false; }}
+                onChange={(e) => {
+                  selectOpenRef.current = false;
+                  setRate(Number(e.target.value));
+                }}
+                title="Скорость (< / >)"
                 className="bg-black/60 border border-white/15 rounded px-1 py-0.5 text-[10px] outline-none cursor-pointer"
               >
                 {SPEED_OPTIONS.map((r) => (
@@ -528,8 +752,10 @@ export const MiniPlayerApp: React.FC = () => {
                   </option>
                 ))}
               </select>
+
               <button
                 type="button"
+                title="Звук (M)"
                 onClick={() => setMuted((m) => !m)}
                 className="p-1 rounded hover:bg-white/20 cursor-pointer"
               >
@@ -546,7 +772,7 @@ export const MiniPlayerApp: React.FC = () => {
                   setVolume(v);
                   setMuted(v === 0);
                 }}
-                className="w-12 h-1 accent-[var(--accent)] cursor-pointer"
+                className="hidden min-[400px]:block w-12 h-1 accent-[var(--accent)] cursor-pointer"
               />
             </div>
           </div>

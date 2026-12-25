@@ -18,7 +18,7 @@ export type PageRoute =
   | { page: 'catalog'; genre?: string }
   | { page: 'search'; query?: string }
   | { page: 'release'; releaseId: number }
-  | { page: 'player'; release: Release; typeId?: number; sourceId?: number; episodeIndex?: number; startTime?: number; playbackRate?: number; localDownloadId?: string; localTitle?: string }
+  | { page: 'player'; release: Release; typeId?: number; sourceId?: number; episodeIndex?: number; startTime?: number; playbackRate?: number; sessionId?: number; localDownloadId?: string; localTitle?: string }
   | { page: 'bookmarks'; status?: number }
   | { page: 'history' }
   | { page: 'collections' }
@@ -64,7 +64,7 @@ const FALLBACK_SETTINGS: AppSettings = {
     defaultPreset: 'm',
     customWidth: 560,
     customHeight: 315,
-    opacity: 0.96,
+    opacity: 1,
     fullOpacityOnHover: true,
     alwaysOnTop: true,
     lockAspectRatio: true,
@@ -360,7 +360,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const relRes = await AnixApi.release.get(payload.releaseId);
         if (relRes?.release) {
-          navigate({
+          const nextRoute: PageRoute = {
             page: 'player',
             release: relRes.release,
             typeId: payload.typeId,
@@ -368,7 +368,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             episodeIndex: payload.episodeIndex,
             startTime: payload.currentTime,
             playbackRate: payload.playbackRate,
+            sessionId: Date.now(),
             localDownloadId: payload.localDownloadId,
+          };
+          setHistory((prev) => {
+            const top = prev[prev.length - 1];
+            if (top?.page === 'player') {
+              setHistoryIdx(prev.length - 1);
+              return [...prev.slice(0, -1), nextRoute];
+            }
+            setHistoryIdx(prev.length);
+            return [...prev, nextRoute];
           });
         }
       } catch {}

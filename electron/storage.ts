@@ -131,7 +131,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     defaultPreset: 'm',
     customWidth: 560,
     customHeight: 315,
-    opacity: 0.96,
+    opacity: 1,
     fullOpacityOnHover: true,
     alwaysOnTop: true,
     lockAspectRatio: true,
@@ -174,13 +174,18 @@ export class AppStorage {
   }
 
   private mergeSettings(partial: Partial<AppSettings>): AppSettings {
+    const mergedMini = {
+      ...DEFAULT_SETTINGS.miniPlayer,
+      ...(partial?.miniPlayer ?? {}),
+    };
+    // Migrate old buggy default (0.96 forced Windows WS_EX_LAYERED stutter) to 1.0
+    if (mergedMini.opacity === 0.96) {
+      mergedMini.opacity = 1;
+    }
     return {
       ...DEFAULT_SETTINGS,
       ...partial,
-      miniPlayer: {
-        ...DEFAULT_SETTINGS.miniPlayer,
-        ...(partial?.miniPlayer ?? {}),
-      },
+      miniPlayer: mergedMini,
     };
   }
 
