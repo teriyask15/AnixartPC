@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('anix', {
     getSearchHistory: () => ipcRenderer.invoke('storage:getSearchHistory'),
     addSearchHistory: (query: string) => ipcRenderer.invoke('storage:addSearchHistory', query),
     clearSearchHistory: () => ipcRenderer.invoke('storage:clearSearchHistory'),
+    onProgressUpdate: (cb: (list: unknown[]) => void) => onChannel('storage:progressUpdated', cb as (...args: unknown[]) => void),
+    onSettingsUpdate: (cb: (settings: unknown) => void) => onChannel('storage:settingsUpdated', cb as (...args: unknown[]) => void),
   },
 
   // Dedicated Floating Mini-Player
@@ -63,11 +65,13 @@ contextBridge.exposeInMainWorld('anix', {
     setLockAspectRatio: (locked: boolean) => ipcRenderer.invoke('miniplayer:setLockAspectRatio', locked),
     setGhostMode: (enabled: boolean) => ipcRenderer.invoke('miniplayer:setGhostMode', enabled),
     toggleGhostMode: () => ipcRenderer.invoke('miniplayer:toggleGhostMode'),
+    syncState: (state: unknown) => ipcRenderer.invoke('miniplayer:syncState', state),
     returnToMain: (payload: unknown) => ipcRenderer.invoke('miniplayer:returnToMain', payload),
-    close: () => ipcRenderer.invoke('miniplayer:close'),
+    close: (finalState?: unknown) => ipcRenderer.invoke('miniplayer:close', finalState),
     isOpen: () => ipcRenderer.invoke('miniplayer:isOpen'),
     onLoad: (cb: (payload: unknown) => void) => onChannel('miniplayer:load', cb),
     onReturnToMain: (cb: (payload: unknown) => void) => onChannel('miniplayer:returned', cb),
+    onClosed: (cb: (state: unknown) => void) => onChannel('miniplayer:closed', cb),
     onStatus: (cb: (status: { open: boolean; ghost: boolean }) => void) => onChannel('miniplayer:status', cb as (...args: unknown[]) => void),
     onGhost: (cb: (enabled: boolean) => void) => onChannel('miniplayer:ghost', cb as (...args: unknown[]) => void),
   },

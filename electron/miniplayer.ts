@@ -26,6 +26,17 @@ export interface MiniPlayerPayload {
   preset?: MiniPlayerPreset;
 }
 
+export interface MiniPlayerSyncState {
+  releaseId: number;
+  typeId: number;
+  sourceId: number;
+  episodeIndex: number;
+  episodePosition: number;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+}
+
 export const MINIPLAYER_PRESETS: Record<Exclude<MiniPlayerPreset, 'custom'>, { width: number; height: number; label: string }> = {
   xs: { width: 320, height: 180, label: 'XS' },
   s: { width: 426, height: 240, label: 'S' },
@@ -93,8 +104,11 @@ export class MiniPlayerManager {
   private isGhostMode = false;
   private isHovered = false;
   private appliedOpacity = 1;
+  private lastSyncState: MiniPlayerSyncState | null = null;
+  private returnedToMain = false;
   private onReturnCallback: ((payload: MiniPlayerPayload) => void) | null = null;
   private onStatusChange: ((open: boolean, ghost: boolean) => void) | null = null;
+  private onCloseCallback: ((state: MiniPlayerSyncState | null) => void) | null = null;
 
   constructor(
     private storage: AppStorage,
@@ -106,9 +120,24 @@ export class MiniPlayerManager {
   public setCallbacks(
     onReturn: (payload: MiniPlayerPayload) => void,
     onStatus: (open: boolean, ghost: boolean) => void,
+    onClose?: (state: MiniPlayerSyncState | null) => void,
   ): void {
     this.onReturnCallback = onReturn;
     this.onStatusChange = onStatus;
+    this.onCloseCallback = onClose ?? null;
+  }
+
+  public updateSyncState(state: MiniPlayerSyncState): void {
+    this.lastSyncState = state;
+    if (this.currentPayload && this.currentPayload.releaseId === state.releaseId) {
+      this.currentPayload = {
+        ...this.currentPayload,
+        episodeIndex: state.episodeIndex,
+        currentTime: state.currentTime,
+        duration: state.duration,
+        playbackRate: state.playbackRate,
+      };
+    }
   }
 
   public isOpen(): boolean {
@@ -121,6 +150,17 @@ export class MiniPlayerManager {
 
   public open(payload: MiniPlayerPayload): void {
     this.currentPayload = payload;
+    this.returnedToMain = false;
+    this.lastSyncState = {
+      releaseId: payload.releaseId,
+      typeId: payload.typeId,
+      sourceId: payload.sourceId,
+      episodeIndex: payload.episodeIndex,
+      episodePosition: payload.episodes[payload.episodeIndex]?.position ?? 0,
+      currentTime: payload.currentTime,
+      duration: payload.duration ?? 0,
+      playbackRate: payload.playbackRate,
+    };
     const mp = this.storage.settings.miniPlayer;
 
     const size = payload.preset
@@ -219,10 +259,16 @@ export class MiniPlayerManager {
     this.window.on('move', scheduleSaveBounds);
 
     this.window.on('closed', () => {
+      const closedState = this.lastSyncState;
+      const wasReturn = this.returnedToMain;
       this.window = null;
       this.isGhostMode = false;
       this.isHovered = false;
+      this.returnedToMain = false;
       this.onStatusChange?.(false, false);
+      if (!wasReturn) {
+        this.onCloseCallback?.(closedState);
+      }
     });
   }
 
@@ -380,6 +426,17 @@ export class MiniPlayerManager {
 
   public returnToMain(payload: MiniPlayerPayload): void {
     this.currentPayload = payload;
+    this.returnedToMain = true;
+    this.updateSyncState({
+      releaseId: payload.releaseId,
+      typeId: payload.typeId,
+      sourceId: payload.sourceId,
+      episodeIndex: payload.episodeIndex,
+      episodePosition: payload.episodes[payload.episodeIndex]?.position ?? 0,
+      currentTime: payload.currentTime,
+      duration: payload.duration ?? 0,
+      playbackRate: payload.playbackRate,
+    });
     if (this.isOpen() && this.window) {
       this.window.close();
       this.window = null;
@@ -387,7 +444,10 @@ export class MiniPlayerManager {
     this.onReturnCallback?.(payload);
   }
 
-  public close(): void {
+  public close(finalState?: MiniPlayerSyncState): void {
+    if (finalState) {
+      this.updateSyncState(finalState);
+    }
     if (this.isOpen() && this.window) {
       this.window.close();
       this.window = null;

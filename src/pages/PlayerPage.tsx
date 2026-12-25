@@ -3,15 +3,12 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
   FastForward,
   Maximize,
   Minimize,
   Pause,
   PictureInPicture2,
   Play,
-  RotateCcw,
-  RotateCw,
   Sparkles,
   Volume2,
   VolumeX,
@@ -75,7 +72,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   initialEpisodeIndex,
   initialEpisodePosition,
   initialStartTime = 0,
-  initialPlaybackRate = 1,
+  initialPlaybackRate,
   localDownloadId,
   localTitle,
 }) => {
@@ -103,13 +100,14 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   const [error, setError] = useState('');
 
   const [playing, setPlaying] = useState(false);
+  const [autoPlay, setAutoPlay] = useState(true);
   const [seekTarget, setSeekTarget] = useState(initialStartTime);
   const [currentTime, setCurrentTime] = useState(initialStartTime);
   const [duration, setDuration] = useState(0);
   const [buffered, setBuffered] = useState(0);
   const [volume, setVolume] = useState(settings.saveVolume ? settings.lastVolume : 0.8);
   const [muted, setMuted] = useState(false);
-  const [rate, setRate] = useState(Math.max(0.25, Math.min(5, initialPlaybackRate)));
+  const [rate, setRate] = useState(Math.max(0.25, Math.min(5, initialPlaybackRate ?? settings.playbackRate ?? 1)));
   const [fullscreen, setFullscreen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [miniMenuOpen, setMiniMenuOpen] = useState(false);
@@ -122,8 +120,18 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   const title = localTitle || release.title_ru || release.title_original || 'Аниме';
   const currentEp = epIndex !== null ? episodes[epIndex] : undefined;
 
+  const applyRate = useCallback(
+    (next: number) => {
+      const clamped = Math.max(0.25, Math.min(5, next));
+      setRate(clamped);
+      void updateSettings({ playbackRate: clamped });
+    },
+    [updateSettings],
+  );
+
   const goToEpisodeIndex = useCallback(
     (next: number) => {
+      setAutoPlay(true);
       setSeekTarget(0);
       setEpIndex((prev) => {
         const clamped = Math.min(Math.max(0, next), Math.max(0, episodes.length - 1));
@@ -396,6 +404,31 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     };
   }, [localDownloadId, currentEp, selectedType, selectedSource, playing, flushProgress]);
 
+  // Sync playback position, episode, and speed back when mini-player is closed with X
+  useEffect(() => {
+    const unsub = window.anix.miniplayer.onClosed((state) => {
+      if (!state || state.releaseId !== release.id) return;
+      if (Number.isFinite(state.playbackRate)) {
+        setRate(Math.max(0.25, Math.min(5, state.playbackRate || settings.playbackRate || 1)));
+      }
+      const sameEp = currentEp && currentEp.position === state.episodePosition;
+      if (sameEp) {
+        setSeekTarget(state.currentTime);
+        setCurrentTime(state.currentTime);
+        engineRef.current?.seek(state.currentTime);
+      } else if (episodes.length > 0) {
+        const targetIdx = episodes.findIndex((e) => e.position === state.episodePosition);
+        const resolvedIdx = targetIdx >= 0 ? targetIdx : Math.min(Math.max(0, state.episodeIndex), episodes.length - 1);
+        setAutoPlay(false);
+        setSeekTarget(state.currentTime);
+        setCurrentTime(state.currentTime);
+        currentPositionRef.current = episodes[resolvedIdx]?.position ?? null;
+        setEpIndex(resolvedIdx);
+      }
+    });
+    return unsub;
+  }, [release.id, currentEp, episodes, settings.playbackRate]);
+
   // Clear Discord RPC on exit
   useEffect(() => {
     return () => {
@@ -523,22 +556,18 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           wakeControls();
           break;
         case 'Comma': {
-          setRate((cur) => {
-            const idx = SPEED_OPTIONS.indexOf(cur);
-            const next = idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
-            toast(`Скорость: ${next}x`, 'info');
-            return next;
-          });
+          const idx = SPEED_OPTIONS.indexOf(rate);
+          const next = idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
+          applyRate(next);
+          toast(`Скорость: ${next}x`, 'info');
           wakeControls();
           break;
         }
         case 'Period': {
-          setRate((cur) => {
-            const idx = SPEED_OPTIONS.indexOf(cur);
-            const next = idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
-            toast(`Скорость: ${next}x`, 'info');
-            return next;
-          });
+          const idx = SPEED_OPTIONS.indexOf(rate);
+          const next = idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
+          applyRate(next);
+          toast(`Скорость: ${next}x`, 'info');
           wakeControls();
           break;
         }
@@ -546,7 +575,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detachToMini, fullscreen, parsed, settings.skipOpSeconds, toast, toggleFullscreen, wakeControls]);
+  }, [applyRate, detachToMini, fullscreen, parsed, rate, settings.skipOpSeconds, toast, toggleFullscreen, wakeControls]);
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
@@ -570,7 +599,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           src={streamUrl}
           type={streamType}
           startTime={seekTarget}
-          autoPlay
+          autoPlay={autoPlay}
           volume={muted ? 0 : volume}
           playbackRate={rate}
           anime4kPreset={settings.anime4kPreset}
@@ -687,27 +716,6 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               </select>
             </div>
 
-            {/* External Player */}
-            {streamUrl && streamType !== 'iframe' && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const res = await window.anix.external.launch({
-                    player: settings.externalPlayer,
-                    customPath: settings.externalPlayerPath,
-                    url: streamUrl,
-                    title: `${title} — ${currentEp?.name || ''}`,
-                  });
-                  if (res.ok) toast(`Запущено в ${res.playerName}`, 'success');
-                  else toast(res.error || 'Плеер не найден', 'error');
-                }}
-                title="Открыть во внешнем плеере (MPV/VLC)"
-                className="p-2 rounded-xl bg-black/55 hover:bg-white/20 border border-white/10 cursor-pointer"
-              >
-                <ExternalLink size={16} />
-              </button>
-            )}
-
             {/* Mini-player detach with size preset menu */}
             <div className="relative">
               <div className="flex items-center">
@@ -788,22 +796,6 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
                 className="p-2 rounded-lg hover:bg-white/15 disabled:opacity-30 cursor-pointer"
               >
                 <ChevronRight size={18} />
-              </button>
-              <button
-                type="button"
-                onClick={() => engineRef.current?.seek(currentTime - 10)}
-                className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
-                title="-10 сек"
-              >
-                <RotateCcw size={15} />
-              </button>
-              <button
-                type="button"
-                onClick={() => engineRef.current?.seek(currentTime + 10)}
-                className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer"
-                title="+10 сек"
-              >
-                <RotateCw size={15} />
               </button>
               <button
                 type="button"
@@ -917,7 +909,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               <select
                 value={rate}
                 onChange={(e) => {
-                  setRate(Number(e.target.value));
+                  applyRate(Number(e.target.value));
                   e.currentTarget.blur();
                 }}
                 title="Скорость воспроизведения (< / >)"

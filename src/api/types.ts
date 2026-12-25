@@ -39,6 +39,7 @@ export interface AppSettings {
   videoSaturation: number;
   saveVolume: boolean;
   lastVolume: number;
+  playbackRate: number;
   externalPlayer: 'auto' | 'mpv' | 'vlc' | 'potplayer' | 'custom';
   externalPlayerPath: string;
   discordRpcEnabled: boolean;
@@ -418,6 +419,17 @@ export interface MiniPlayerPayload {
   preset?: MiniPlayerPreset;
 }
 
+export interface MiniPlayerSyncState {
+  releaseId: number;
+  typeId: number;
+  sourceId: number;
+  episodeIndex: number;
+  episodePosition: number;
+  currentTime: number;
+  duration: number;
+  playbackRate: number;
+}
+
 export interface ParsedVideoResult {
   sourceName: string;
   qualities: Array<{ quality: string; src: string; type: 'hls' | 'mp4' | 'unknown' }>;
@@ -493,6 +505,8 @@ export interface AnixBridge {
     getSearchHistory: () => Promise<string[]>;
     addSearchHistory: (query: string) => Promise<string[]>;
     clearSearchHistory: () => Promise<string[]>;
+    onProgressUpdate: (cb: (list: WatchProgressEntry[]) => void) => () => void;
+    onSettingsUpdate: (cb: (settings: AppSettings) => void) => () => void;
   };
   miniplayer: {
     open: (payload: MiniPlayerPayload) => Promise<void>;
@@ -506,11 +520,13 @@ export interface AnixBridge {
     setLockAspectRatio: (locked: boolean) => Promise<boolean>;
     setGhostMode: (enabled: boolean) => Promise<boolean>;
     toggleGhostMode: () => Promise<boolean>;
+    syncState: (state: MiniPlayerSyncState) => Promise<void>;
     returnToMain: (payload: MiniPlayerPayload) => Promise<void>;
-    close: () => Promise<void>;
+    close: (finalState?: MiniPlayerSyncState) => Promise<void>;
     isOpen: () => Promise<boolean>;
     onLoad: (cb: (payload: MiniPlayerPayload) => void) => () => void;
     onReturnToMain: (cb: (payload: MiniPlayerPayload) => void) => () => void;
+    onClosed: (cb: (state: MiniPlayerSyncState | null) => void) => () => void;
     onStatus: (cb: (status: { open: boolean; ghost: boolean }) => void) => () => void;
     onGhost: (cb: (enabled: boolean) => void) => () => void;
   };

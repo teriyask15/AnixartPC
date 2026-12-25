@@ -61,13 +61,14 @@ const FALLBACK_SETTINGS: AppSettings = {
   videoSaturation: 1,
   saveVolume: true,
   lastVolume: 0.8,
+  playbackRate: 1,
   externalPlayer: 'auto',
   externalPlayerPath: '',
   discordRpcEnabled: false,
   minimizeToTray: false,
   desktopNotifications: true,
   autoUpdate: true,
-  updateRepo: '',
+  updateRepo: 'teriyask15/AnixartPC',
   apiMirrorUrl: 'https://api-s.anixsekai.com',
   miniPlayer: {
     defaultPreset: 'm',
@@ -322,14 +323,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentTime: resume.startTime,
         isPlaying: true,
         volume: settings.saveVolume ? settings.lastVolume : 0.8,
-        playbackRate: 1,
+        playbackRate: settings.playbackRate || 1,
         preferredQuality: settings.defaultQuality,
         preset,
       });
     } catch {
       toast('Ошибка запуска мини-плеера', 'error');
     }
-  }, [progressList, settings.defaultQuality, settings.lastVolume, settings.saveVolume, toast]);
+  }, [progressList, settings.defaultQuality, settings.lastVolume, settings.playbackRate, settings.saveVolume, toast]);
 
   // Initial load
   useEffect(() => {
@@ -375,6 +376,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // IPC listeners
   useEffect(() => {
     const unsubDl = window.anix.downloads.onUpdate((list) => setDownloads(list));
+    const unsubProgress = window.anix.storage.onProgressUpdate((list) => setProgressList(list));
+    const unsubSettings = window.anix.storage.onSettingsUpdate((next) => setSettings(next));
     const unsubMiniStatus = window.anix.miniplayer.onStatus((st) => setMiniStatus(st));
     void window.anix.updater.getState().then(setUpdateState).catch(() => {});
     const unsubUpdater = window.anix.updater.onStatus((st) => {
@@ -393,6 +396,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             typeId: payload.typeId,
             sourceId: payload.sourceId,
             episodeIndex: payload.episodeIndex,
+            episodePosition: payload.episodes[payload.episodeIndex]?.position,
             startTime: payload.currentTime,
             playbackRate: payload.playbackRate,
             sessionId: Date.now(),
@@ -412,6 +416,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     return () => {
       unsubDl();
+      unsubProgress();
+      unsubSettings();
       unsubMiniStatus();
       unsubUpdater();
       unsubReturn();

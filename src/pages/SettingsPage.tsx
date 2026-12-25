@@ -204,7 +204,7 @@ export const SettingsPage: React.FC = () => {
         <h2 className="text-sm font-bold flex items-center gap-2">
           <Play size={16} className="text-[var(--accent)]" /> Видеоплеер и Anime4K
         </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
           <label className="space-y-1">
             <span className="text-[var(--text-secondary)]">Качество по умолчанию</span>
             <select
@@ -216,6 +216,20 @@ export const SettingsPage: React.FC = () => {
               <option value="720">720p</option>
               <option value="480">480p</option>
               <option value="360">360p</option>
+            </select>
+          </label>
+          <label className="space-y-1">
+            <span className="text-[var(--text-secondary)]">Скорость по умолчанию</span>
+            <select
+              value={settings.playbackRate ?? 1}
+              onChange={(e) => void updateSettings({ playbackRate: Number(e.target.value) })}
+              className="input-field w-full px-3 py-2 text-xs"
+            >
+              {[0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 4.5, 5].map((r) => (
+                <option key={r} value={r}>
+                  {r}x
+                </option>
+              ))}
             </select>
           </label>
           <label className="space-y-1">
@@ -385,7 +399,7 @@ export const SettingsPage: React.FC = () => {
           <input
             value={settings.updateRepo}
             onChange={(e) => void updateSettings({ updateRepo: e.target.value })}
-            placeholder={updateState?.configuredRepo || 'username/AnixartPC'}
+            placeholder={updateState?.configuredRepo || 'teriyask15/AnixartPC'}
             className="input-field w-full px-3 py-2 text-xs font-mono"
           />
         </label>

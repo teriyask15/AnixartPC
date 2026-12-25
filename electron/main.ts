@@ -4,7 +4,7 @@ import { AppStorage, AppSettings, WatchProgressEntry, DubPreference, SavedAccoun
 import { AnixartService, AnixRequestPayload } from './anixartService';
 import { parseEpisodeVideo } from './mediaParsers';
 import { MediaProxyServer } from './mediaProxy';
-import { MiniPlayerManager, MiniPlayerPayload } from './miniplayer';
+import { MiniPlayerManager, MiniPlayerPayload, MiniPlayerSyncState } from './miniplayer';
 import { DownloadManager, EnqueueDownloadInput } from './downloader';
 import { detectExternalPlayers, launchExternalPlayer } from './externalPlayer';
 import { DiscordRpcManager, DiscordActivityInput } from './discordRpc';
@@ -185,6 +185,7 @@ function registerIpc(): void {
       registerGhostShortcut();
     }
     updater?.syncSettings();
+    mainWindow?.webContents.send('storage:settingsUpdated', next);
     return next;
   });
   ipcMain.handle('storage:getAccounts', () => ({
@@ -195,8 +196,14 @@ function registerIpc(): void {
   ipcMain.handle('storage:switchAccount', (_e, id: number | null) => storage.switchAccount(id));
   ipcMain.handle('storage:removeAccount', (_e, id: number) => storage.removeAccount(id));
   ipcMain.handle('storage:getProgress', () => storage.getProgressList());
-  ipcMain.handle('storage:saveProgress', (_e, entry: WatchProgressEntry) => storage.saveProgress(entry));
-  ipcMain.handle('storage:deleteProgress', (_e, releaseId: number) => storage.deleteProgress(releaseId));
+  ipcMain.handle('storage:saveProgress', (_e, entry: WatchProgressEntry) => {
+    storage.saveProgress(entry);
+    mainWindow?.webContents.send('storage:progressUpdated', storage.getProgressList());
+  });
+  ipcMain.handle('storage:deleteProgress', (_e, releaseId: number) => {
+    storage.deleteProgress(releaseId);
+    mainWindow?.webContents.send('storage:progressUpdated', storage.getProgressList());
+  });
   ipcMain.handle('storage:getDubPref', (_e, releaseId: number) => storage.getDubPref(releaseId));
   ipcMain.handle('storage:setDubPref', (_e, releaseId: number, pref: DubPreference) =>
     storage.setDubPref(releaseId, pref),
@@ -217,8 +224,9 @@ function registerIpc(): void {
   ipcMain.handle('miniplayer:setLockAspectRatio', (_e, locked: boolean) => miniplayer.setLockAspectRatio(locked));
   ipcMain.handle('miniplayer:setGhostMode', (_e, enabled: boolean) => miniplayer.setGhostMode(enabled));
   ipcMain.handle('miniplayer:toggleGhostMode', () => miniplayer.toggleGhostMode());
+  ipcMain.handle('miniplayer:syncState', (_e, state: MiniPlayerSyncState) => miniplayer.updateSyncState(state));
   ipcMain.handle('miniplayer:returnToMain', (_e, payload: MiniPlayerPayload) => miniplayer.returnToMain(payload));
-  ipcMain.handle('miniplayer:close', () => miniplayer.close());
+  ipcMain.handle('miniplayer:close', (_e, finalState?: MiniPlayerSyncState) => miniplayer.close(finalState));
   ipcMain.handle('miniplayer:isOpen', () => miniplayer.isOpen());
 
   // Downloads
@@ -295,6 +303,9 @@ app.whenReady().then(async () => {
     },
     (open, ghost) => {
       mainWindow?.webContents.send('miniplayer:status', { open, ghost });
+    },
+    (state) => {
+      mainWindow?.webContents.send('miniplayer:closed', state);
     },
   );
 

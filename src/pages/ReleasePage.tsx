@@ -285,7 +285,7 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
       currentTime: startTime,
       isPlaying: true,
       volume: settings.saveVolume ? settings.lastVolume : 0.8,
-      playbackRate: 1,
+      playbackRate: settings.playbackRate || 1,
       preferredQuality: settings.defaultQuality,
     });
   };

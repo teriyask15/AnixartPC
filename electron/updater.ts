@@ -29,6 +29,8 @@ interface ParsedRepo {
   repo: string;
 }
 
+const DEFAULT_REPO: ParsedRepo = { owner: 'teriyask15', repo: 'AnixartPC' };
+
 function parseRepoString(raw: string | undefined): ParsedRepo | null {
   if (!raw) return null;
   const cleaned = raw
@@ -123,8 +125,8 @@ export class AppUpdaterManager {
     this.onChange?.(this.state);
   }
 
-  public resolveRepo(): ParsedRepo | null {
-    return parseRepoString(this.storage.settings.updateRepo) ?? readPackagePublishRepo();
+  public resolveRepo(): ParsedRepo {
+    return parseRepoString(this.storage.settings.updateRepo) ?? readPackagePublishRepo() ?? DEFAULT_REPO;
   }
 
   private ensureAutoUpdater(): import('electron-updater').AppUpdater | null {
@@ -203,10 +205,14 @@ export class AppUpdaterManager {
 
   public scheduleStartupCheck(): void {
     if (!app.isPackaged || !this.storage.settings.autoUpdate) return;
-    if (!this.resolveRepo()) return;
     setTimeout(() => {
       void this.check(true);
-    }, 6000);
+    }, 3000);
+    setInterval(() => {
+      if (this.storage.settings.autoUpdate) {
+        void this.check(true);
+      }
+    }, 2 * 60 * 60 * 1000);
   }
 
   public async check(silent = false): Promise<UpdateState> {

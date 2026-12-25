@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { VideoEngine, type VideoEngineHandle } from '../player/VideoEngine';
 import { AnixApi } from '../api/client';
-import type { MiniPlayerPayload, MiniPlayerPreset, ParsedVideoResult, SnapCorner } from '../api/types';
+import type { MiniPlayerPayload, MiniPlayerPreset, MiniPlayerSyncState, ParsedVideoResult, SnapCorner } from '../api/types';
 
 const PRESETS: Array<{ id: MiniPlayerPreset; label: string; hint: string }> = [
   { id: 'xs', label: 'XS', hint: '320×180' },
@@ -55,6 +55,7 @@ export const MiniPlayerApp: React.FC = () => {
   const seekBarRef = useRef<HTMLDivElement>(null);
   const isSeekingRef = useRef(false);
   const selectOpenRef = useRef(false);
+  const savedRateRef = useRef(1);
 
   const [payload, setPayload] = useState<MiniPlayerPayload | null>(null);
   const [parsed, setParsed] = useState<ParsedVideoResult | null>(null);
@@ -110,7 +111,7 @@ export const MiniPlayerApp: React.FC = () => {
     setParsed(null);
     setPayload(p);
     setVolume(p.volume ?? 0.8);
-    setRate(Math.max(0.25, Math.min(5, p.playbackRate ?? 1)));
+    setRate(Math.max(0.25, Math.min(5, p.playbackRate || savedRateRef.current || 1)));
     setSeekTarget(startAt);
     setCurrentTime(startAt);
     setDuration(p.duration ?? 0);
@@ -183,6 +184,7 @@ export const MiniPlayerApp: React.FC = () => {
       setActivePreset(s.miniPlayer.defaultPreset);
       setSkipOpSec(s.skipOpSeconds || 85);
       setSkipOpLabel(s.skipOpButtonLabel?.trim() || 'Пропустить опенинг');
+      savedRateRef.current = Math.max(0.25, Math.min(5, s.playbackRate || 1));
       setAutoSyncWatched(Boolean(s.autoSyncWatched));
       setHasAccount(Boolean(acc.activeAccountId));
       setAccent(s.accentColor || '#f43f5e');
@@ -285,17 +287,63 @@ export const MiniPlayerApp: React.FC = () => {
     if (cur / dur >= 0.85) void syncWatchedNow(payload);
   }, [payload, syncHistoryNow, syncWatchedNow]);
 
+  const buildSyncState = useCallback((): MiniPlayerSyncState | null => {
+    if (!payload) return null;
+    const ep = payload.episodes[payload.episodeIndex];
+    return {
+      releaseId: payload.releaseId,
+      typeId: payload.typeId,
+      sourceId: payload.sourceId,
+      episodeIndex: payload.episodeIndex,
+      episodePosition: ep?.position ?? 0,
+      currentTime: engineRef.current?.getCurrentTime() ?? currentTime,
+      duration: engineRef.current?.getDuration() ?? duration,
+      playbackRate: rate,
+    };
+  }, [payload, currentTime, duration, rate]);
+
+  const applyRate = useCallback((next: number) => {
+    const clamped = Math.max(0.25, Math.min(5, next));
+    savedRateRef.current = clamped;
+    setRate(clamped);
+    void window.anix.storage.updateSettings({ playbackRate: clamped });
+  }, []);
+
   useEffect(() => {
     if (!payload || !playing) return;
     const t = window.setInterval(flushProgress, 5000);
+    const syncTimer = window.setInterval(() => {
+      const st = buildSyncState();
+      if (st) void window.anix.miniplayer.syncState(st);
+    }, 2000);
     return () => {
       clearInterval(t);
+      clearInterval(syncTimer);
       flushProgress();
+      const st = buildSyncState();
+      if (st) void window.anix.miniplayer.syncState(st);
     };
-  }, [payload, playing, flushProgress]);
+  }, [payload, playing, flushProgress, buildSyncState]);
+
+  useEffect(() => {
+    const onUnload = () => {
+      flushProgress();
+      const st = buildSyncState();
+      if (st) void window.anix.miniplayer.syncState(st);
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => window.removeEventListener('beforeunload', onUnload);
+  }, [flushProgress, buildSyncState]);
+
+  const handleClose = async () => {
+    flushProgress();
+    const st = buildSyncState();
+    await window.anix.miniplayer.close(st ?? undefined);
+  };
 
   const handleReturnToMain = () => {
     if (!payload) return;
+    flushProgress();
     void window.anix.miniplayer.returnToMain({
       ...payload,
       currentTime: engineRef.current?.getCurrentTime() ?? currentTime,
@@ -311,9 +359,20 @@ export const MiniPlayerApp: React.FC = () => {
       if (!payload) return;
       const nextIdx = payload.episodeIndex + delta;
       if (nextIdx < 0 || nextIdx >= payload.episodes.length) return;
-      void loadEpisode({ ...payload, episodeIndex: nextIdx, currentTime: 0 }, 0);
+      const nextEp = payload.episodes[nextIdx];
+      void window.anix.miniplayer.syncState({
+        releaseId: payload.releaseId,
+        typeId: payload.typeId,
+        sourceId: payload.sourceId,
+        episodeIndex: nextIdx,
+        episodePosition: nextEp?.position ?? 0,
+        currentTime: 0,
+        duration: 0,
+        playbackRate: rate,
+      });
+      void loadEpisode({ ...payload, episodeIndex: nextIdx, currentTime: 0, playbackRate: rate }, 0);
     },
-    [payload, loadEpisode],
+    [payload, loadEpisode, rate],
   );
 
   // Keyboard shortcuts (layout-independent via e.code so hotkeys work on RU and EN layouts)
@@ -370,25 +429,23 @@ export const MiniPlayerApp: React.FC = () => {
           e.preventDefault();
           switchEpisode(-1);
           break;
-        case 'Comma':
-          setRate((cur) => {
-            const idx = SPEED_OPTIONS.indexOf(cur);
-            return idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
-          });
+        case 'Comma': {
+          const idx = SPEED_OPTIONS.indexOf(rate);
+          applyRate(idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0]);
           wakeControls();
           break;
-        case 'Period':
-          setRate((cur) => {
-            const idx = SPEED_OPTIONS.indexOf(cur);
-            return idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
-          });
+        }
+        case 'Period': {
+          const idx = SPEED_OPTIONS.indexOf(rate);
+          applyRate(idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1]);
           wakeControls();
           break;
+        }
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [parsed, skipOpSec, switchEpisode, wakeControls]);
+  }, [applyRate, parsed, rate, skipOpSec, switchEpisode, wakeControls]);
 
   // Smooth pointer drag-scrubbing on seekbar
   const seekAtClientX = (clientX: number) => {
@@ -443,7 +500,14 @@ export const MiniPlayerApp: React.FC = () => {
             setDuration(d);
             setBuffered(b);
           }}
-          onPlayState={setPlaying}
+          onPlayState={(isNowPlaying) => {
+            setPlaying(isNowPlaying);
+            if (!isNowPlaying) {
+              flushProgress();
+              const st = buildSyncState();
+              if (st) void window.anix.miniplayer.syncState(st);
+            }
+          }}
           onEnded={() => {
             if (payload) void syncWatchedNow(payload);
             switchEpisode(1);
@@ -536,7 +600,7 @@ export const MiniPlayerApp: React.FC = () => {
             <button
               type="button"
               title="Закрыть мини-плеер"
-              onClick={() => void window.anix.miniplayer.close()}
+              onClick={() => void handleClose()}
               className="p-1 rounded hover:bg-rose-600 text-white/85 cursor-pointer"
             >
               <X size={13} />
@@ -773,7 +837,7 @@ export const MiniPlayerApp: React.FC = () => {
                 onBlur={() => { selectOpenRef.current = false; }}
                 onChange={(e) => {
                   selectOpenRef.current = false;
-                  setRate(Number(e.target.value));
+                  applyRate(Number(e.target.value));
                   e.currentTarget.blur();
                 }}
                 title="Скорость (< / >)"

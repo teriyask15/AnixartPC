@@ -43,6 +43,7 @@ export interface AppSettings {
   videoSaturation: number;
   saveVolume: boolean;
   lastVolume: number;
+  playbackRate: number;
   externalPlayer: 'auto' | 'mpv' | 'vlc' | 'potplayer' | 'custom';
   externalPlayerPath: string;
   discordRpcEnabled: boolean;
@@ -125,13 +126,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   videoSaturation: 1,
   saveVolume: true,
   lastVolume: 0.8,
+  playbackRate: 1,
   externalPlayer: 'auto',
   externalPlayerPath: '',
   discordRpcEnabled: false,
   minimizeToTray: false,
   desktopNotifications: true,
   autoUpdate: true,
-  updateRepo: '',
+  updateRepo: 'teriyask15/AnixartPC',
   apiMirrorUrl: 'https://api-s.anixsekai.com',
   miniPlayer: {
     defaultPreset: 'm',
@@ -188,9 +190,17 @@ export class AppStorage {
     if (mergedMini.opacity === 0.96) {
       mergedMini.opacity = 1;
     }
+    const rawRepo = typeof partial?.updateRepo === 'string' ? partial.updateRepo.trim() : '';
+    const updateRepo = !rawRepo || rawRepo.includes('YOUR_GITHUB_USERNAME')
+      ? DEFAULT_SETTINGS.updateRepo
+      : rawRepo;
+    const rawRate = Number(partial?.playbackRate);
+    const playbackRate = Number.isFinite(rawRate) ? Math.max(0.25, Math.min(5, rawRate)) : 1;
     return {
       ...DEFAULT_SETTINGS,
       ...partial,
+      updateRepo,
+      playbackRate,
       miniPlayer: mergedMini,
     };
   }
