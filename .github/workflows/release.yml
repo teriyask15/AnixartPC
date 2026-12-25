@@ -4,6 +4,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -29,10 +30,22 @@ jobs:
           npm run typecheck
           npm test
 
-      - name: Build & Publish Windows Installer
+      - name: Build application
+        run: npm run build
+
+      - name: Package Windows Installer
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: |
-          npm run build
-          npx electron-builder --win nsis --x64 --publish always
+          npx electron-builder --win nsis --x64 --publish never
+          Get-ChildItem release
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/Anixart-PC-Setup-*.exe
+            release/Anixart-PC-Setup-*.exe.blockmap
+            release/latest.yml
+          generate_release_notes: true
