@@ -19,6 +19,7 @@ import {
 import { AnixApi } from '../api/client';
 import type {
   Anime4KPreset,
+  DubPreference,
   DubType,
   Episode,
   EpisodeSource,
@@ -27,6 +28,11 @@ import type {
   Release,
 } from '../api/types';
 import { useApp } from '../stores/appStore';
+import {
+  pickInitialDubType,
+  pickInitialSource,
+  resolveResumeTarget,
+} from '../utils/resumeEpisode';
 import { VideoEngine, type VideoEngineHandle } from '../player/VideoEngine';
 
 function fmtTime(sec: number): string {
@@ -45,6 +51,7 @@ interface PlayerPageProps {
   initialTypeId?: number;
   initialSourceId?: number;
   initialEpisodeIndex?: number;
+  initialEpisodePosition?: number;
   initialStartTime?: number;
   initialPlaybackRate?: number;
   localDownloadId?: string;
@@ -65,22 +72,28 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   release,
   initialTypeId,
   initialSourceId,
-  initialEpisodeIndex = 0,
+  initialEpisodeIndex,
+  initialEpisodePosition,
   initialStartTime = 0,
   initialPlaybackRate = 1,
   localDownloadId,
   localTitle,
 }) => {
-  const { goBack, settings, updateSettings, saveProgress, activeAccount, openInMiniPlayer, toast } = useApp();
+  const { goBack, settings, updateSettings, saveProgress, activeAccount, openInMiniPlayer, toast, progressList } = useApp();
   const engineRef = useRef<VideoEngineHandle | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const localProgress = progressList.find((p) => p.releaseId === release.id) ?? null;
+  const dubPrefRef = useRef<DubPreference | null>(null);
+  const pendingPositionRef = useRef<number | null>(initialEpisodePosition ?? null);
+  const initialResolvedRef = useRef(false);
+  const currentPositionRef = useRef<number | null>(initialEpisodePosition ?? null);
 
   const [types, setTypes] = useState<DubType[]>([]);
   const [selectedType, setSelectedType] = useState<DubType | null>(null);
   const [sources, setSources] = useState<EpisodeSource[]>([]);
   const [selectedSource, setSelectedSource] = useState<EpisodeSource | null>(null);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
-  const [epIndex, setEpIndex] = useState(initialEpisodeIndex);
+  const [epIndex, setEpIndex] = useState<number | null>(null);
 
   const [parsed, setParsed] = useState<ParsedVideoResult | null>(null);
   const [quality, setQuality] = useState(settings.defaultQuality);
@@ -105,8 +118,24 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   const syncedWatchedRef = useRef<Set<string>>(new Set());
   const hideTimerRef = useRef<number | null>(null);
 
+  const safeEpIndex = epIndex ?? 0;
   const title = localTitle || release.title_ru || release.title_original || 'Аниме';
-  const currentEp = episodes[epIndex];
+  const currentEp = epIndex !== null ? episodes[epIndex] : undefined;
+
+  const goToEpisodeIndex = useCallback(
+    (next: number) => {
+      setSeekTarget(0);
+      setEpIndex((prev) => {
+        const clamped = Math.min(Math.max(0, next), Math.max(0, episodes.length - 1));
+        if (episodes.length > 0) {
+          currentPositionRef.current = episodes[clamped]?.position ?? null;
+          return clamped;
+        }
+        return prev;
+      });
+    },
+    [episodes],
+  );
 
   // Offline local download mode
   useEffect(() => {
@@ -125,12 +154,21 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     if (localDownloadId) return;
     let active = true;
     (async () => {
-      const res = await AnixApi.episode.types(release.id);
+      const [res, pref] = await Promise.all([
+        AnixApi.episode.types(release.id),
+        window.anix.storage.getDubPref(release.id),
+      ]);
       if (!active) return;
+      dubPrefRef.current = pref;
       const list = res?.types ?? [];
       setTypes(list);
       if (list.length > 0) {
-        const picked = list.find((t) => t.id === initialTypeId) ?? list.find((t) => t.pinned) ?? list[0];
+        const picked = pickInitialDubType(list, {
+          explicitTypeId: initialTypeId,
+          localProgress,
+          dubPref: pref,
+          release,
+        });
         setSelectedType(picked);
       } else {
         setError('Нет доступных озвучек');
@@ -151,7 +189,13 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
       if (!active) return;
       const list = res?.sources ?? [];
       setSources(list);
-      setSelectedSource(list.find((s) => s.id === initialSourceId) ?? list[0] ?? null);
+      const picked = pickInitialSource(list, selectedType.id, {
+        explicitSourceId: initialSourceId,
+        localProgress,
+        dubPref: dubPrefRef.current,
+        release,
+      });
+      setSelectedSource(picked);
     })();
     return () => {
       active = false;
@@ -167,7 +211,46 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
       if (!active) return;
       const list = res?.episodes ?? [];
       setEpisodes(list);
-      setEpIndex((prev) => Math.min(Math.max(0, prev), Math.max(0, list.length - 1)));
+      if (!list.length) {
+        setEpIndex(null);
+        setError('Список серий пуст');
+        setLoading(false);
+        return;
+      }
+
+      let nextIdx = -1;
+      if (pendingPositionRef.current !== null) {
+        const pos = pendingPositionRef.current;
+        pendingPositionRef.current = null;
+        const found = list.findIndex((e) => e.position === pos);
+        if (found >= 0) nextIdx = found;
+      }
+
+      if (nextIdx < 0) {
+        if (!initialResolvedRef.current) {
+          if (
+            typeof initialEpisodeIndex === 'number' &&
+            initialEpisodeIndex >= 0 &&
+            initialEpisodeIndex < list.length
+          ) {
+            nextIdx = initialEpisodeIndex;
+          } else {
+            const target = resolveResumeTarget(list, localProgress, release);
+            nextIdx = target.episodeIndex;
+            if (initialStartTime === 0 && target.startTime > 0) {
+              setSeekTarget(target.startTime);
+            }
+          }
+        } else {
+          const curPos = currentPositionRef.current;
+          const preserved = curPos !== null ? list.findIndex((e) => e.position === curPos) : -1;
+          nextIdx = preserved >= 0 ? preserved : Math.min(Math.max(0, epIndex ?? 0), list.length - 1);
+        }
+      }
+
+      initialResolvedRef.current = true;
+      currentPositionRef.current = list[nextIdx]?.position ?? null;
+      setEpIndex(nextIdx);
     })();
     return () => {
       active = false;
@@ -326,12 +409,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     if (autoNextTimer === null) return;
     if (autoNextTimer <= 0) {
       setAutoNextTimer(null);
-      if (epIndex < episodes.length - 1) setEpIndex((i) => i + 1);
+      if (safeEpIndex < episodes.length - 1) goToEpisodeIndex(safeEpIndex + 1);
       return;
     }
     const t = window.setTimeout(() => setAutoNextTimer((n) => (n === null ? null : n - 1)), 1000);
     return () => clearTimeout(t);
-  }, [autoNextTimer, epIndex, episodes.length]);
+  }, [autoNextTimer, safeEpIndex, episodes.length, goToEpisodeIndex]);
 
   const detachToMini = useCallback(
     async (preset?: MiniPlayerPreset) => {
@@ -348,7 +431,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           sourceId: selectedSource.id,
           sourceName: selectedSource.name,
           episodes: episodes.map((e) => ({ position: e.position, name: e.name, url: e.url })),
-          episodeIndex: epIndex,
+          episodeIndex: safeEpIndex,
           currentTime: t,
           duration,
           isPlaying: true,
@@ -362,7 +445,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
       );
       setMiniMenuOpen(false);
     },
-    [selectedType, selectedSource, episodes, currentTime, release, title, epIndex, duration, muted, volume, rate, quality, localDownloadId, openInMiniPlayer],
+    [selectedType, selectedSource, episodes, currentTime, release, title, safeEpIndex, duration, muted, volume, rate, quality, localDownloadId, openInMiniPlayer],
   );
 
   const toggleFullscreen = useCallback(async () => {
@@ -475,7 +558,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           onPlayState={setPlaying}
           onEnded={() => {
             void syncWatchedNow(currentEp);
-            if (settings.autoNextEpisode && epIndex < episodes.length - 1) {
+            if (settings.autoNextEpisode && safeEpIndex < episodes.length - 1) {
               setAutoNextTimer(5);
             }
           }}
@@ -503,7 +586,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
         <div className="absolute bottom-24 right-6 z-30 bg-black/85 border border-white/15 rounded-2xl p-4 flex items-center gap-4 shadow-2xl">
           <div>
             <div className="text-xs text-white/70">Следующая серия через {autoNextTimer}с</div>
-            <div className="text-sm font-semibold">{episodes[epIndex + 1]?.name}</div>
+            <div className="text-sm font-semibold">{episodes[safeEpIndex + 1]?.name}</div>
           </div>
           <button
             type="button"
@@ -516,7 +599,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
             type="button"
             onClick={() => {
               setAutoNextTimer(null);
-              setEpIndex((i) => i + 1);
+              goToEpisodeIndex(safeEpIndex + 1);
             }}
             className="btn-primary px-3 py-1.5 text-xs"
           >
@@ -654,11 +737,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
-                disabled={epIndex <= 0}
-                onClick={() => {
-                  setSeekTarget(0);
-                  setEpIndex((i) => Math.max(0, i - 1));
-                }}
+                disabled={safeEpIndex <= 0}
+                onClick={() => goToEpisodeIndex(safeEpIndex - 1)}
                 className="p-2 rounded-lg hover:bg-white/15 disabled:opacity-30 cursor-pointer"
               >
                 <ChevronLeft size={18} />
@@ -672,11 +752,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               </button>
               <button
                 type="button"
-                disabled={epIndex >= episodes.length - 1}
-                onClick={() => {
-                  setSeekTarget(0);
-                  setEpIndex((i) => Math.min(episodes.length - 1, i + 1));
-                }}
+                disabled={safeEpIndex >= episodes.length - 1}
+                onClick={() => goToEpisodeIndex(safeEpIndex + 1)}
                 className="p-2 rounded-lg hover:bg-white/15 disabled:opacity-30 cursor-pointer"
               >
                 <ChevronRight size={18} />
@@ -759,11 +836,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               {/* Episode switcher */}
               {episodes.length > 0 && (
                 <select
-                  value={epIndex}
-                  onChange={(e) => {
-                    setSeekTarget(0);
-                    setEpIndex(Number(e.target.value));
-                  }}
+                  value={safeEpIndex}
+                  onChange={(e) => goToEpisodeIndex(Number(e.target.value))}
                   className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
                 >
                   {episodes.map((e, i) => (

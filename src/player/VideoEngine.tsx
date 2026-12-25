@@ -111,9 +111,18 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
 
     const applyStartAndPlay = () => {
       if (startTime > 0 && Number.isFinite(startTime)) {
-        try {
-          video.currentTime = startTime;
-        } catch {}
+        const seekToTarget = () => {
+          if (Math.abs(video.currentTime - startTime) > 1.5) {
+            try {
+              video.currentTime = startTime;
+            } catch {}
+          }
+        };
+        if (video.readyState === 0) {
+          video.addEventListener('loadedmetadata', seekToTarget, { once: true });
+        } else {
+          seekToTarget();
+        }
       }
       video.volume = Math.max(0, Math.min(1, volume));
       video.preservesPitch = true;
@@ -131,6 +140,7 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
         lowLatencyMode: false,
         maxBufferLength: 30,
         backBufferLength: 30,
+        startPosition: startTime > 0 && Number.isFinite(startTime) ? startTime : -1,
       });
       hlsRef.current = hls;
       hls.loadSource(src);

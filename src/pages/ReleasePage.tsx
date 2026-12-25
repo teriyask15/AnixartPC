@@ -23,16 +23,33 @@ import {
   LIST_STATUS_LABELS,
   SEASON_LABELS,
   type CommentItem,
+  type DubPreference,
   type DubType,
   type Episode,
   type EpisodeSource,
   type Release,
 } from '../api/types';
 import { useApp } from '../stores/appStore';
+import {
+  pickInitialDubType,
+  pickInitialSource,
+  resolveResumeTarget,
+} from '../utils/resumeEpisode';
 import { ReleaseCard } from '../components/Common/ReleaseCard';
 
+function fmtShortTime(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '0:00';
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return h > 0
+    ? `${h}:${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`
+    : `${m}:${String(r).padStart(2, '0')}`;
+}
+
 export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
-  const { navigate, activeAccount, setAuthOpen, toast, enqueueDownload, openInMiniPlayer, settings } = useApp();
+  const { navigate, activeAccount, setAuthOpen, toast, enqueueDownload, openInMiniPlayer, settings, progressList } = useApp();
 
   const [release, setRelease] = useState<Release | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,6 +59,9 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
   const [selectedSource, setSelectedSource] = useState<EpisodeSource | null>(null);
   const [episodes, setEpisodes] = useState<Episode[]>([]);
   const [epLoading, setEpLoading] = useState(false);
+  const [dubPref, setDubPref] = useState<DubPreference | null>(null);
+
+  const localProgress = progressList.find((p) => p.releaseId === releaseId) ?? null;
 
   const [comments, setComments] = useState<CommentItem[]>([]);
   const [commentText, setCommentText] = useState('');
@@ -69,15 +89,18 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
           window.anix.storage.getDubPref(releaseId),
         ]);
         if (!active) return;
-        setRelease(relRes?.release ?? null);
+        const rel = relRes?.release ?? null;
+        setRelease(rel);
+        setDubPref(pref);
         const tList = typesRes?.types ?? [];
         setTypes(tList);
         setComments(cmtRes?.content ?? []);
         if (tList.length > 0) {
-          const preferred =
-            tList.find((t) => t.pinned) ||
-            (pref ? tList.find((t) => t.id === pref.typeId) : null) ||
-            tList[0];
+          const preferred = pickInitialDubType(tList, {
+            localProgress,
+            dubPref: pref,
+            release: rel,
+          });
           setSelectedType(preferred);
         }
       } finally {
@@ -100,7 +123,12 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
         if (!active) return;
         const sList = res?.sources ?? [];
         setSources(sList);
-        setSelectedSource(sList[0] ?? null);
+        const preferredSrc = pickInitialSource(sList, selectedType.id, {
+          localProgress,
+          dubPref,
+          release,
+        });
+        setSelectedSource(preferredSrc);
       } finally {
         if (active) setEpLoading(false);
       }
@@ -188,12 +216,14 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
 
   const pinDub = async (t: DubType) => {
     if (!release || !selectedSource) return;
-    await window.anix.storage.setDubPref(release.id, {
+    const nextPref: DubPreference = {
       typeId: t.id,
       typeName: t.name,
       sourceId: selectedSource.id,
       sourceName: selectedSource.name,
-    });
+    };
+    await window.anix.storage.setDubPref(release.id, nextPref);
+    setDubPref(nextPref);
     if (activeAccount) {
       try {
         await AnixApi.episode.pinType(release.id, t.id);
@@ -240,7 +270,7 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
     }
   };
 
-  const openEpisodeMini = (epIndex: number) => {
+  const openEpisodeMini = (epIndex: number, startTime = 0) => {
     if (!release || !selectedType || !selectedSource) return;
     void openInMiniPlayer({
       releaseId: release.id,
@@ -252,7 +282,7 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
       sourceName: selectedSource.name,
       episodes: episodes.map((e) => ({ position: e.position, name: e.name, url: e.url })),
       episodeIndex: epIndex,
-      currentTime: 0,
+      currentTime: startTime,
       isPlaying: true,
       volume: settings.saveVolume ? settings.lastVolume : 0.8,
       playbackRate: 1,
@@ -303,6 +333,13 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
   ];
   const screenshots = release.screenshot_images ?? release.screenshots ?? [];
   const genres = (release.genres || '').split(',').map((g) => g.trim()).filter(Boolean);
+  const resumeTarget = resolveResumeTarget(episodes, localProgress, release);
+  const playLabel =
+    resumeTarget.reason === 'local' && resumeTarget.startTime >= 5 && resumeTarget.episode
+      ? `Продолжить: ${resumeTarget.episode.name} (${fmtShortTime(resumeTarget.startTime)})`
+      : resumeTarget.reason !== 'start' && resumeTarget.episode
+        ? `Продолжить: ${resumeTarget.episode.name}`
+        : 'Смотреть';
 
   return (
     <div className="relative">
@@ -335,20 +372,34 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                   release,
                   typeId: selectedType?.id,
                   sourceId: selectedSource?.id,
-                  episodeIndex: 0,
+                  episodeIndex: resumeTarget.episodeIndex,
+                  episodePosition: resumeTarget.episode?.position,
+                  startTime: resumeTarget.startTime,
+                  sessionId: Date.now(),
                 })
               }
-              className="btn-primary w-full py-2.5 text-sm flex items-center justify-center gap-2"
+              className="btn-primary w-full py-2.5 text-xs font-semibold flex items-center justify-center gap-2 px-3"
             >
-              <Play size={16} fill="currentColor" /> Смотреть
+              <Play size={15} fill="currentColor" className="shrink-0" />
+              <span className="truncate">{playLabel}</span>
             </button>
             <button
               type="button"
               disabled={!episodes.length}
-              onClick={() => openEpisodeMini(0)}
+              onClick={() => openEpisodeMini(resumeTarget.episodeIndex, resumeTarget.startTime)}
               className="btn-ghost w-full py-2 text-xs flex items-center justify-center gap-1.5"
             >
               <PictureInPicture2 size={14} /> В мини-плеере
+            </button>
+            <button
+              type="button"
+              disabled={!episodes.length}
+              onClick={() => {
+                document.getElementById('episodes-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
+              className="btn-ghost w-full py-2 text-xs flex items-center justify-center gap-1.5"
+            >
+              Выбрать серию ({episodes.length})
             </button>
           </div>
 
@@ -357,6 +408,11 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
               <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight leading-tight">{title}</h1>
               {release.title_original && (
                 <div className="text-sm text-[var(--text-muted)] mt-1">{release.title_original}</div>
+              )}
+              {resumeTarget.lastWatchedName && (
+                <div className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] text-xs font-medium">
+                  Последняя серия: {resumeTarget.lastWatchedName}
+                </div>
               )}
             </div>
 
@@ -509,7 +565,7 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
         </div>
 
         {/* Episodes & Dubs Section */}
-        <section className="surface-card p-5 space-y-4">
+        <section id="episodes-section" className="surface-card p-5 space-y-4 scroll-mt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold">Серии и озвучки</h2>
             {selectedType && (
@@ -572,13 +628,17 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 max-h-[380px] anix-scroll pr-1">
-                  {episodes.map((ep, idx) => (
+                  {episodes.map((ep, idx) => {
+                    const isResumeEp = resumeTarget.episode?.position === ep.position && resumeTarget.reason !== 'start';
+                    return (
                     <div
                       key={`${ep.position}-${ep.sourceId}`}
                       className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border transition-colors ${
-                        ep.is_watched
-                          ? 'bg-emerald-500/5 border-emerald-500/25'
-                          : 'bg-[var(--bg-input)] border-[var(--border)] hover:border-[var(--border-strong)]'
+                        isResumeEp
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent)]'
+                          : ep.is_watched
+                            ? 'bg-emerald-500/5 border-emerald-500/25'
+                            : 'bg-[var(--bg-input)] border-[var(--border)] hover:border-[var(--border-strong)]'
                       }`}
                     >
                       <button
@@ -590,6 +650,9 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                             typeId: selectedType?.id,
                             sourceId: selectedSource?.id,
                             episodeIndex: idx,
+                            episodePosition: ep.position,
+                            startTime: 0,
+                            sessionId: Date.now(),
                           })
                         }
                         className="flex-1 min-w-0 text-left flex items-center gap-2 cursor-pointer"
@@ -647,7 +710,8 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                         </button>
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </>

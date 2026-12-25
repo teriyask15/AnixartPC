@@ -1,5 +1,10 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { AnixApi } from '../api/client';
+import {
+  pickInitialDubType,
+  pickInitialSource,
+  resolveResumeTarget,
+} from '../utils/resumeEpisode';
 import type {
   AppSettings,
   DownloadEntry,
@@ -19,7 +24,7 @@ export type PageRoute =
   | { page: 'catalog'; genre?: string }
   | { page: 'search'; query?: string }
   | { page: 'release'; releaseId: number }
-  | { page: 'player'; release: Release; typeId?: number; sourceId?: number; episodeIndex?: number; startTime?: number; playbackRate?: number; sessionId?: number; localDownloadId?: string; localTitle?: string }
+  | { page: 'player'; release: Release; typeId?: number; sourceId?: number; episodeIndex?: number; episodePosition?: number; startTime?: number; playbackRate?: number; sessionId?: number; localDownloadId?: string; localTitle?: string }
   | { page: 'bookmarks'; status?: number }
   | { page: 'history' }
   | { page: 'collections' }
@@ -269,31 +274,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toast('Не удалось загрузить релиз', 'error');
         return;
       }
-      const prog = progressList.find((p) => p.releaseId === releaseId);
-      const typesRes = await AnixApi.episode.types(releaseId);
+      const prog = progressList.find((p) => p.releaseId === releaseId) ?? null;
+      const [typesRes, dubPref] = await Promise.all([
+        AnixApi.episode.types(releaseId),
+        window.anix.storage.getDubPref(releaseId),
+      ]);
       const types = typesRes?.types ?? [];
       if (!types.length) {
         toast('Для этого релиза нет доступных серий', 'error');
         return;
       }
-      const chosenType = types.find((t) => t.id === prog?.typeId) ?? types[0];
+      const selectionOpts = { localProgress: prog, dubPref, release };
+      const chosenType = pickInitialDubType(types, selectionOpts);
+      if (!chosenType) {
+        toast('Для этого релиза нет доступных серий', 'error');
+        return;
+      }
       const srcRes = await AnixApi.episode.sources(releaseId, chosenType.id);
       const sources = srcRes?.sources ?? [];
       if (!sources.length) {
         toast('Источники видео не найдены', 'error');
         return;
       }
-      const chosenSrc = sources.find((s) => s.id === prog?.sourceId) ?? sources[0];
+      const chosenSrc = pickInitialSource(sources, chosenType.id, selectionOpts);
+      if (!chosenSrc) {
+        toast('Источники видео не найдены', 'error');
+        return;
+      }
       const epRes = await AnixApi.episode.list(releaseId, chosenType.id, chosenSrc.id);
       const episodes = epRes?.episodes ?? [];
       if (!episodes.length) {
         toast('Список серий пуст', 'error');
         return;
       }
-      const epIdx = Math.max(
-        0,
-        episodes.findIndex((e) => e.position === prog?.position),
-      );
+      const resume = resolveResumeTarget(episodes, prog, release);
       await window.anix.miniplayer.open({
         releaseId: release.id,
         releaseTitle: release.title_ru || release.title_original || 'Аниме',
@@ -303,8 +317,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sourceId: chosenSrc.id,
         sourceName: chosenSrc.name,
         episodes: episodes.map((e) => ({ position: e.position, name: e.name, url: e.url })),
-        episodeIndex: epIdx,
-        currentTime: prog?.currentTime ?? 0,
+        episodeIndex: resume.episodeIndex,
+        currentTime: resume.startTime,
         isPlaying: true,
         volume: settings.saveVolume ? settings.lastVolume : 0.8,
         playbackRate: 1,

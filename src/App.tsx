@@ -54,6 +54,7 @@ const AppShell: React.FC = () => {
             initialTypeId={route.typeId}
             initialSourceId={route.sourceId}
             initialEpisodeIndex={route.episodeIndex}
+            initialEpisodePosition={route.episodePosition}
             initialStartTime={route.startTime}
             initialPlaybackRate={route.playbackRate}
             localDownloadId={route.localDownloadId}

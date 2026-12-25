@@ -34,10 +34,17 @@ function bundleModule(entryRel, outName) {
 const parsersMod = await import(`file://${bundleModule('electron/mediaParsers.ts', 'mediaParsers.cjs')}`);
 const proxyMod = await import(`file://${bundleModule('electron/mediaProxy.ts', 'mediaProxy.cjs')}`);
 const miniMod = await import(`file://${bundleModule('electron/miniplayer.ts', 'miniplayer.cjs')}`);
+const resumeMod = await import(`file://${bundleModule('src/utils/resumeEpisode.ts', 'resumeEpisode.cjs')}`);
 
 const { decodeKodikRot18Base64, extractSibnetSource, detectStreamType } = parsersMod.default ?? parsersMod;
 const { rewriteM3u8Manifest } = proxyMod.default ?? proxyMod;
 const { MINIPLAYER_PRESETS, clampAspect16x9, computeSnapPosition, resolvePresetSize } = miniMod.default ?? miniMod;
+const {
+  normalizeTimestampMs,
+  pickInitialDubType,
+  pickInitialSource,
+  resolveResumeTarget,
+} = resumeMod.default ?? resumeMod;
 
 test('Kodik ROT18 + base64 decoder handles plain URLs and encoded links', () => {
   assert.equal(decodeKodikRot18Base64('//cloud.kodik-storage.com/a.m3u8'), 'https://cloud.kodik-storage.com/a.m3u8');
@@ -103,6 +110,150 @@ test('Mini-player presets, 16:9 clamp, and 4-corner snapping math', () => {
   assert.deepEqual(computeSnapPosition(wa, 560, 315, 'top-right', 16), { x: 1344, y: 16 });
   assert.deepEqual(computeSnapPosition(wa, 560, 315, 'bottom-left', 16), { x: 16, y: 701 });
   assert.deepEqual(computeSnapPosition(wa, 560, 315, 'bottom-right', 16), { x: 1344, y: 701 });
+});
+
+test('Resume episode resolver handles local progress, cloud phone sync, watched fallback, and timestamps', () => {
+  const episodes = [
+    { position: 1, name: '1 серия', url: 'u1', is_watched: false },
+    { position: 2, name: '2 серия', url: 'u2', is_watched: false },
+    { position: 3, name: '3 серия', url: 'u3', is_watched: false },
+    { position: 4, name: '4 серия', url: 'u4', is_watched: false },
+    { position: 5, name: '5 серия', url: 'u5', is_watched: false },
+  ];
+
+  // normalizeTimestampMs converts seconds to ms
+  assert.equal(normalizeTimestampMs(1700000000), 1700000000000);
+  assert.equal(normalizeTimestampMs(1700000000123), 1700000000123);
+  assert.equal(normalizeTimestampMs(0), 0);
+
+  // Local progress resumes exact episode and timestamp
+  const localMid = {
+    releaseId: 1,
+    releaseTitle: 'Test',
+    releaseImage: '',
+    typeId: 10,
+    typeName: 'AniLibria',
+    sourceId: 100,
+    sourceName: 'Kodik',
+    position: 4,
+    episodeName: '4 серия',
+    episodeUrl: 'u4',
+    currentTime: 320,
+    duration: 1400,
+    updatedAt: 2000000000000,
+  };
+  assert.deepEqual(resolveResumeTarget(episodes, localMid, null), {
+    episodeIndex: 3,
+    episode: episodes[3],
+    startTime: 320,
+    reason: 'local',
+    lastWatchedName: '4 серия',
+  });
+
+  // Local progress >= 92% advances to next episode at 0s
+  const localDone = { ...localMid, currentTime: 1320, duration: 1400 };
+  const doneTarget = resolveResumeTarget(episodes, localDone, null);
+  assert.equal(doneTarget.episodeIndex, 4);
+  assert.equal(doneTarget.startTime, 0);
+  assert.equal(doneTarget.reason, 'local');
+  assert.equal(doneTarget.lastWatchedName, '4 серия');
+
+  // Cloud last_view_episode unwatched resumes same episode
+  const cloudUnwatched = {
+    id: 1,
+    last_view_timestamp: 1700000500,
+    last_view_episode: { position: 3, name: '3 серия', url: 'u3', is_watched: false },
+  };
+  const cu = resolveResumeTarget(episodes, null, cloudUnwatched);
+  assert.equal(cu.episodeIndex, 2);
+  assert.equal(cu.startTime, 0);
+  assert.equal(cu.reason, 'cloud-last');
+
+  // Cloud last_view_episode watched advances to next episode
+  const cloudWatched = {
+    id: 1,
+    last_view_timestamp: 1700000500,
+    last_view_episode: { position: 3, name: '3 серия', url: 'u3', is_watched: true },
+  };
+  const cw = resolveResumeTarget(episodes, null, cloudWatched);
+  assert.equal(cw.episodeIndex, 3);
+  assert.equal(cw.startTime, 0);
+  assert.equal(cw.reason, 'cloud-next');
+
+  // Newer cloud timestamp (in seconds) overrides stale local progress (in ms)
+  const staleLocal = { ...localMid, position: 1, currentTime: 60, updatedAt: 1700000100000 };
+  const newerCloud = resolveResumeTarget(episodes, staleLocal, cloudWatched);
+  assert.equal(newerCloud.episodeIndex, 3);
+  assert.equal(newerCloud.reason, 'cloud-next');
+  assert.equal(newerCloud.startTime, 0);
+
+  // Account is_watched fallback when last_view_episode is absent
+  const watchedEpisodes = episodes.map((e) => (e.position <= 2 ? { ...e, is_watched: true } : e));
+  const wf = resolveResumeTarget(watchedEpisodes, null, null);
+  assert.equal(wf.episodeIndex, 2);
+  assert.equal(wf.reason, 'watched-next');
+  assert.equal(wf.lastWatchedName, '2 серия');
+});
+
+test('pickInitialDubType and pickInitialSource follow priority order', () => {
+  const types = [
+    { id: 1, name: 'Default' },
+    { id: 2, name: 'Pinned', pinned: true },
+    { id: 3, name: 'Local' },
+    { id: 4, name: 'Cloud' },
+    { id: 5, name: 'Explicit' },
+  ];
+  const sources = [
+    { id: 10, name: 'S1' },
+    { id: 20, name: 'S2' },
+    { id: 30, name: 'S3' },
+    { id: 40, name: 'S4' },
+  ];
+  const localProgress = {
+    releaseId: 1,
+    releaseTitle: 'T',
+    releaseImage: '',
+    typeId: 3,
+    typeName: 'Local',
+    sourceId: 20,
+    sourceName: 'S2',
+    position: 2,
+    episodeName: '2',
+    episodeUrl: '',
+    currentTime: 50,
+    duration: 1000,
+    updatedAt: 1700000500000,
+  };
+  const olderCloudRelease = {
+    id: 1,
+    last_view_timestamp: 1700000100,
+    last_view_episode: {
+      position: 4,
+      name: '4',
+      url: '',
+      sourceId: 30,
+      source: { id: 30, name: 'S3', type: { id: 4, name: 'Cloud' } },
+    },
+  };
+  const newerCloudRelease = { ...olderCloudRelease, last_view_timestamp: 1700000900 };
+  const dubPref = { typeId: 2, typeName: 'Pinned', sourceId: 40, sourceName: 'S4' };
+
+  // Explicit wins
+  assert.equal(pickInitialDubType(types, { explicitTypeId: 5, localProgress, release: newerCloudRelease })?.id, 5);
+  assert.equal(pickInitialSource(sources, 5, { explicitSourceId: 10, localProgress, release: newerCloudRelease })?.id, 10);
+
+  // Newer cloud overrides local progress
+  assert.equal(pickInitialDubType(types, { localProgress, dubPref, release: newerCloudRelease })?.id, 4);
+  assert.equal(pickInitialSource(sources, 4, { localProgress, dubPref, release: newerCloudRelease })?.id, 30);
+
+  // Local progress wins over older cloud and pinned
+  assert.equal(pickInitialDubType(types, { localProgress, dubPref, release: olderCloudRelease })?.id, 3);
+  assert.equal(pickInitialSource(sources, 3, { localProgress, dubPref, release: olderCloudRelease })?.id, 20);
+
+  // Without local/cloud, pinned wins and matching dubPref source wins
+  assert.equal(pickInitialDubType(types, { dubPref: { ...dubPref, typeId: 1 } })?.id, 1);
+  assert.equal(pickInitialDubType(types, {})?.id, 2);
+  assert.equal(pickInitialSource(sources, 2, { dubPref })?.id, 40);
 });
 
 test.after(() => {
