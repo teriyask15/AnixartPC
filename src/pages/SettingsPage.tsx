@@ -4,14 +4,49 @@ import {
   Download,
   ExternalLink,
   Gamepad2,
+  Keyboard,
   Palette,
   PictureInPicture2,
   Play,
   RefreshCw,
   Settings,
+  X,
 } from 'lucide-react';
 import { useApp } from '../stores/appStore';
-import type { Anime4KPreset, DetectedPlayer, MiniPlayerPreset, MirrorStatus, SnapCorner, ThemeMode } from '../api/types';
+import { formatAcceleratorForDisplay, keyboardEventToAccelerator } from '../utils/hotkeyFormat';
+import type {
+  Anime4KPreset,
+  DetectedPlayer,
+  GlobalHotkeysSettings,
+  GlobalHotkeyStatusMap,
+  MiniPlayerPreset,
+  MirrorStatus,
+  SnapCorner,
+  ThemeMode,
+} from '../api/types';
+
+type HotkeyActionKey = Exclude<keyof GlobalHotkeysSettings, 'enabled'>;
+
+const HOTKEY_ROWS: Array<{ key: HotkeyActionKey; label: string }> = [
+  { key: 'playPause', label: 'Пауза / Воспроизведение' },
+  { key: 'nextEpisode', label: 'Следующая серия' },
+  { key: 'prevEpisode', label: 'Предыдущая серия' },
+  { key: 'skipOpening', label: 'Пропустить опенинг' },
+  { key: 'seekBack', label: 'Перемотка −5 сек' },
+  { key: 'seekForward', label: 'Перемотка +5 сек' },
+  { key: 'toggleGhost', label: 'Режим Ghost (мини-плеер)' },
+];
+
+const DEFAULT_GLOBAL_HOTKEYS: GlobalHotkeysSettings = {
+  enabled: true,
+  playPause: 'CommandOrControl+Alt+Space',
+  nextEpisode: 'CommandOrControl+Alt+Right',
+  prevEpisode: 'CommandOrControl+Alt+Left',
+  skipOpening: 'CommandOrControl+Alt+S',
+  seekBack: '',
+  seekForward: '',
+  toggleGhost: 'CommandOrControl+Shift+G',
+};
 
 const ACCENTS = ['#f43f5e', '#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ec4899'];
 
@@ -20,10 +55,70 @@ export const SettingsPage: React.FC = () => {
   const [detected, setDetected] = useState<DetectedPlayer[]>([]);
   const [mirrors, setMirrors] = useState<MirrorStatus[]>([]);
   const [checkingMirrors, setCheckingMirrors] = useState(false);
+  const [hotkeyStatus, setHotkeyStatus] = useState<GlobalHotkeyStatusMap>({});
+  const [recordingAction, setRecordingAction] = useState<HotkeyActionKey | null>(null);
 
   useEffect(() => {
     void window.anix.external.detect().then(setDetected);
+    void window.anix.hotkeys.getStatus().then(setHotkeyStatus).catch(() => {});
+    return () => {
+      void window.anix.hotkeys.setPaused(false);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!recordingAction) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        setRecordingAction(null);
+        void window.anix.hotkeys.setPaused(false);
+        return;
+      }
+      const accel = keyboardEventToAccelerator(e);
+      if (!accel) return;
+      const gh = settings.globalHotkeys ?? DEFAULT_GLOBAL_HOTKEYS;
+      void (async () => {
+        await updateSettings({ globalHotkeys: { ...gh, [recordingAction]: accel } });
+        await window.anix.hotkeys.setPaused(false);
+        const st = await window.anix.hotkeys.getStatus();
+        setHotkeyStatus(st);
+        setRecordingAction(null);
+        toast(`Назначено: ${formatAcceleratorForDisplay(accel)}`, 'success');
+      })();
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [recordingAction, settings.globalHotkeys, updateSettings, toast]);
+
+  const startRecording = (action: HotkeyActionKey) => {
+    if (recordingAction === action) {
+      setRecordingAction(null);
+      void window.anix.hotkeys.setPaused(false);
+      return;
+    }
+    setRecordingAction(action);
+    void window.anix.hotkeys.setPaused(true);
+  };
+
+  const clearHotkey = async (action: HotkeyActionKey) => {
+    const gh = settings.globalHotkeys ?? DEFAULT_GLOBAL_HOTKEYS;
+    await updateSettings({ globalHotkeys: { ...gh, [action]: '' } });
+    const st = await window.anix.hotkeys.getStatus();
+    setHotkeyStatus(st);
+  };
+
+  const resetHotkeys = async () => {
+    setRecordingAction(null);
+    await window.anix.hotkeys.setPaused(false);
+    await updateSettings({ globalHotkeys: DEFAULT_GLOBAL_HOTKEYS });
+    const st = await window.anix.hotkeys.getStatus();
+    setHotkeyStatus(st);
+    toast('Глобальные клавиши сброшены по умолчанию', 'info');
+  };
 
   const checkMirrors = async () => {
     setCheckingMirrors(true);
@@ -194,7 +289,9 @@ export const SettingsPage: React.FC = () => {
           </label>
           <label className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-input)]">
             <span>Хоткей Ghost (сквозные клики)</span>
-            <span className="font-mono text-[11px] text-[var(--accent)]">Ctrl+Shift+G</span>
+            <span className="font-mono text-[11px] text-[var(--accent)]">
+              {formatAcceleratorForDisplay(settings.globalHotkeys?.toggleGhost ?? mp.ghostHotkey)}
+            </span>
           </label>
         </div>
       </section>
@@ -324,6 +421,92 @@ export const SettingsPage: React.FC = () => {
             />
           </label>
         </div>
+      </section>
+
+      {/* Global Hotkeys */}
+      <section className="surface-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <Keyboard size={16} className="text-[var(--accent)]" /> Глобальные горячие клавиши (поверх игр и других окон)
+          </h2>
+          <button
+            type="button"
+            onClick={() => void resetHotkeys()}
+            className="btn-ghost px-3 py-1 text-[11px]"
+          >
+            Сбросить по умолчанию
+          </button>
+        </div>
+
+        <label className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-input)] text-xs">
+          <span>Включить глобальные комбинации (работают без фокуса на окне плеера)</span>
+          <input
+            type="checkbox"
+            checked={settings.globalHotkeys?.enabled ?? true}
+            onChange={(e) => {
+              const gh = settings.globalHotkeys ?? DEFAULT_GLOBAL_HOTKEYS;
+              void (async () => {
+                await updateSettings({ globalHotkeys: { ...gh, enabled: e.target.checked } });
+                const st = await window.anix.hotkeys.getStatus();
+                setHotkeyStatus(st);
+              })();
+            }}
+          />
+        </label>
+
+        <div className="space-y-2 text-xs">
+          {HOTKEY_ROWS.map((row) => {
+            const gh = settings.globalHotkeys ?? DEFAULT_GLOBAL_HOTKEYS;
+            const accel = gh[row.key] || '';
+            const isRecording = recordingAction === row.key;
+            const st = hotkeyStatus[row.key];
+            const conflict = Boolean(gh.enabled && accel && st && !st.registered && !isRecording);
+            return (
+              <div
+                key={row.key}
+                className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--bg-input)]"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="truncate">{row.label}</span>
+                  {conflict && (
+                    <span className="px-1.5 py-0.5 rounded bg-rose-500/20 text-rose-400 text-[10px] font-semibold">
+                      Занято
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startRecording(row.key)}
+                    className={`px-3 py-1.5 rounded-lg border font-mono text-[11px] cursor-pointer transition-colors min-w-[168px] text-center ${
+                      isRecording
+                        ? 'bg-[var(--accent)] border-[var(--accent)] text-white animate-pulse'
+                        : accel
+                          ? 'bg-[var(--bg-card)] border-[var(--border-strong)] text-[var(--text)] hover:border-[var(--accent)]'
+                          : 'bg-[var(--bg-card)] border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--accent)]'
+                    }`}
+                  >
+                    {isRecording ? 'Нажмите клавиши… (Esc)' : formatAcceleratorForDisplay(accel)}
+                  </button>
+                  {accel && (
+                    <button
+                      type="button"
+                      title="Очистить"
+                      onClick={() => void clearHotkey(row.key)}
+                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-card)] cursor-pointer"
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <p className="text-[11px] text-[var(--text-muted)]">
+          Нажмите на поле комбинации и задайте свою связку (например, <span className="font-mono">Ctrl + Alt + →</span> или <span className="font-mono">F9</span>). Обычные буквы требуют <span className="font-mono">Ctrl</span> / <span className="font-mono">Alt</span> / <span className="font-mono">Shift</span>, чтобы не мешать вводу текста; клавиши <span className="font-mono">F1–F24</span>, <span className="font-mono">Num 0–9</span> и медиа-клавиши можно назначать отдельно.
+        </p>
       </section>
 
       {/* External Players & Discord RPC */}

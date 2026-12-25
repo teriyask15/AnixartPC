@@ -35,6 +35,8 @@ const parsersMod = await import(`file://${bundleModule('electron/mediaParsers.ts
 const proxyMod = await import(`file://${bundleModule('electron/mediaProxy.ts', 'mediaProxy.cjs')}`);
 const miniMod = await import(`file://${bundleModule('electron/miniplayer.ts', 'miniplayer.cjs')}`);
 const resumeMod = await import(`file://${bundleModule('src/utils/resumeEpisode.ts', 'resumeEpisode.cjs')}`);
+const hotkeyMod = await import(`file://${bundleModule('src/utils/hotkeyFormat.ts', 'hotkeyFormat.cjs')}`);
+const storageMod = await import(`file://${bundleModule('electron/storage.ts', 'storage.cjs')}`);
 
 const { decodeKodikRot18Base64, extractSibnetSource, detectStreamType } = parsersMod.default ?? parsersMod;
 const { rewriteM3u8Manifest } = proxyMod.default ?? proxyMod;
@@ -45,6 +47,12 @@ const {
   pickInitialSource,
   resolveResumeTarget,
 } = resumeMod.default ?? resumeMod;
+const {
+  codeToElectronKey,
+  keyboardEventToAccelerator,
+  formatAcceleratorForDisplay,
+} = hotkeyMod.default ?? hotkeyMod;
+const { AppStorage } = storageMod.default ?? storageMod;
 
 test('Kodik ROT18 + base64 decoder handles plain URLs and encoded links', () => {
   assert.equal(decodeKodikRot18Base64('//cloud.kodik-storage.com/a.m3u8'), 'https://cloud.kodik-storage.com/a.m3u8');
@@ -254,6 +262,57 @@ test('pickInitialDubType and pickInitialSource follow priority order', () => {
   assert.equal(pickInitialDubType(types, { dubPref: { ...dubPref, typeId: 1 } })?.id, 1);
   assert.equal(pickInitialDubType(types, {})?.id, 2);
   assert.equal(pickInitialSource(sources, 2, { dubPref })?.id, 40);
+});
+
+test('hotkeyFormat converts layout-independent codes and formats labels', () => {
+  assert.equal(codeToElectronKey('KeyS'), 'S');
+  assert.equal(codeToElectronKey('ArrowRight'), 'Right');
+  assert.equal(codeToElectronKey('Numpad1'), 'num1');
+  assert.equal(codeToElectronKey('ControlLeft'), null);
+  assert.equal(codeToElectronKey('Escape'), null);
+
+  assert.equal(keyboardEventToAccelerator({ code: 'KeyS' }), null);
+  assert.equal(
+    keyboardEventToAccelerator({ code: 'KeyS', ctrlKey: true, altKey: true }),
+    'CommandOrControl+Alt+S',
+  );
+  assert.equal(
+    keyboardEventToAccelerator({ code: 'ArrowRight', ctrlKey: true, altKey: true }),
+    'CommandOrControl+Alt+Right',
+  );
+  assert.equal(keyboardEventToAccelerator({ code: 'F9' }), 'F9');
+  assert.equal(keyboardEventToAccelerator({ code: 'Numpad5' }), 'num5');
+  assert.equal(keyboardEventToAccelerator({ code: 'MediaPlayPause' }), 'MediaPlayPause');
+
+  assert.equal(formatAcceleratorForDisplay('CommandOrControl+Alt+Right'), 'Ctrl + Alt + →');
+  assert.equal(formatAcceleratorForDisplay('CommandOrControl+Alt+Space'), 'Ctrl + Alt + Пробел');
+  assert.equal(formatAcceleratorForDisplay('num3'), 'Num 3');
+  assert.equal(formatAcceleratorForDisplay(''), 'Не задано');
+});
+
+test('AppStorage persists playbackRate and globalHotkeys and migrates placeholder updateRepo', () => {
+  const dir = path.join(tmpDir, 'storage-test');
+  fs.mkdirSync(path.join(dir, 'anixart-pc-data'), { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, 'anixart-pc-data', 'settings.json'),
+    JSON.stringify({ updateRepo: 'YOUR_GITHUB_USERNAME/AnixartPC', playbackRate: 1 }),
+    'utf8',
+  );
+
+  const s1 = new AppStorage(dir);
+  assert.equal(s1.settings.updateRepo, 'teriyask15/AnixartPC');
+  assert.equal(s1.settings.globalHotkeys.nextEpisode, 'CommandOrControl+Alt+Right');
+
+  s1.updateSettings({
+    playbackRate: 1.75,
+    globalHotkeys: { ...s1.settings.globalHotkeys, nextEpisode: 'F10', toggleGhost: 'CommandOrControl+Shift+X' },
+  });
+
+  const s2 = new AppStorage(dir);
+  assert.equal(s2.settings.playbackRate, 1.75);
+  assert.equal(s2.settings.globalHotkeys.nextEpisode, 'F10');
+  assert.equal(s2.settings.globalHotkeys.toggleGhost, 'CommandOrControl+Shift+X');
+  assert.equal(s2.settings.miniPlayer.ghostHotkey, 'CommandOrControl+Shift+X');
 });
 
 test.after(() => {

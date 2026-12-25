@@ -71,6 +71,16 @@ const FALLBACK_SETTINGS: AppSettings = {
   autoUpdate: true,
   updateRepo: 'teriyask15/AnixartPC',
   apiMirrorUrl: 'https://api-s.anixsekai.com',
+  globalHotkeys: {
+    enabled: true,
+    playPause: 'CommandOrControl+Alt+Space',
+    nextEpisode: 'CommandOrControl+Alt+Right',
+    prevEpisode: 'CommandOrControl+Alt+Left',
+    skipOpening: 'CommandOrControl+Alt+S',
+    seekBack: '',
+    seekForward: '',
+    toggleGhost: 'CommandOrControl+Shift+G',
+  },
   miniPlayer: {
     defaultPreset: 'm',
     customWidth: 560,

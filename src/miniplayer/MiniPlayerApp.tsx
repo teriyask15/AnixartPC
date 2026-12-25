@@ -56,6 +56,8 @@ export const MiniPlayerApp: React.FC = () => {
   const isSeekingRef = useRef(false);
   const selectOpenRef = useRef(false);
   const savedRateRef = useRef(1);
+  const settingsOpenRef = useRef(false);
+  const remoteHandlerRef = useRef<(action: string) => void>(() => {});
 
   const [payload, setPayload] = useState<MiniPlayerPayload | null>(null);
   const [parsed, setParsed] = useState<ParsedVideoResult | null>(null);
@@ -198,8 +200,21 @@ export const MiniPlayerApp: React.FC = () => {
       void loadEpisode(p, p.currentTime);
     });
     const unsubGhost = window.anix.miniplayer.onGhost((g) => setGhostMode(g));
+    const unsubSettings = window.anix.storage.onSettingsUpdate((s) => {
+      const nextRate = Math.max(0.25, Math.min(5, s.playbackRate || 1));
+      savedRateRef.current = nextRate;
+      setRate(nextRate);
+      setSkipOpSec(s.skipOpSeconds || 85);
+      setSkipOpLabel(s.skipOpButtonLabel?.trim() || 'Пропустить опенинг');
+      setAutoSyncWatched(Boolean(s.autoSyncWatched));
+      setAccent(s.accentColor || '#f43f5e');
+      document.documentElement.style.setProperty('--accent', s.accentColor || '#f43f5e');
+    });
+    const unsubRemote = window.anix.player.onRemoteAction((action) => {
+      remoteHandlerRef.current(action);
+    });
     const onBlur = () => {
-      if (!settingsOpen) {
+      if (!settingsOpenRef.current) {
         setControlsVisible(false);
       }
     };
@@ -207,10 +222,16 @@ export const MiniPlayerApp: React.FC = () => {
     return () => {
       unsubLoad();
       unsubGhost();
+      unsubSettings();
+      unsubRemote();
       window.removeEventListener('blur', onBlur);
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
-  }, [loadEpisode, settingsOpen]);
+  }, [loadEpisode]);
+
+  useEffect(() => {
+    settingsOpenRef.current = settingsOpen;
+  }, [settingsOpen]);
 
   // Keep controls visible whenever paused or settings popover open
   useEffect(() => {
@@ -446,6 +467,43 @@ export const MiniPlayerApp: React.FC = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [applyRate, parsed, rate, skipOpSec, switchEpisode, wakeControls]);
+
+  useEffect(() => {
+    remoteHandlerRef.current = (action: string) => {
+      switch (action) {
+        case 'playPause':
+          engineRef.current?.togglePlay();
+          wakeControls();
+          break;
+        case 'nextEpisode':
+          switchEpisode(1);
+          wakeControls();
+          break;
+        case 'prevEpisode':
+          switchEpisode(-1);
+          wakeControls();
+          break;
+        case 'skipOpening': {
+          const cur = engineRef.current?.getCurrentTime() ?? currentTime;
+          if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
+            engineRef.current?.seek(parsed.opening.stop);
+          } else {
+            engineRef.current?.seek(cur + skipOpSec);
+          }
+          wakeControls();
+          break;
+        }
+        case 'seekBack':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? currentTime) - 5);
+          wakeControls();
+          break;
+        case 'seekForward':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? currentTime) + 5);
+          wakeControls();
+          break;
+      }
+    };
+  }, [currentTime, parsed, skipOpSec, switchEpisode, wakeControls]);
 
   // Smooth pointer drag-scrubbing on seekbar
   const seekAtClientX = (clientX: number) => {

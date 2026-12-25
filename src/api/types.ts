@@ -21,6 +21,27 @@ export interface MiniPlayerSettings {
   ghostHotkey: string;
 }
 
+export type RemotePlayerAction =
+  | 'playPause'
+  | 'nextEpisode'
+  | 'prevEpisode'
+  | 'skipOpening'
+  | 'seekBack'
+  | 'seekForward';
+
+export interface GlobalHotkeysSettings {
+  enabled: boolean;
+  playPause: string;
+  nextEpisode: string;
+  prevEpisode: string;
+  skipOpening: string;
+  seekBack: string;
+  seekForward: string;
+  toggleGhost: string;
+}
+
+export type GlobalHotkeyStatusMap = Record<string, { accelerator: string; registered: boolean }>;
+
 export interface AppSettings {
   theme: ThemeMode;
   accentColor: string;
@@ -49,6 +70,7 @@ export interface AppSettings {
   autoUpdate: boolean;
   updateRepo: string;
   apiMirrorUrl: string;
+  globalHotkeys: GlobalHotkeysSettings;
   miniPlayer: MiniPlayerSettings;
 }
 
@@ -577,6 +599,13 @@ export interface AnixBridge {
     download: () => Promise<UpdateState>;
     install: () => Promise<void>;
     onStatus: (cb: (state: UpdateState) => void) => () => void;
+  };
+  hotkeys: {
+    getStatus: () => Promise<GlobalHotkeyStatusMap>;
+    setPaused: (paused: boolean) => Promise<void>;
+  };
+  player: {
+    onRemoteAction: (cb: (action: RemotePlayerAction) => void) => () => void;
   };
   notify: (title: string, body: string) => Promise<void>;
   getAppVersion: () => Promise<string>;

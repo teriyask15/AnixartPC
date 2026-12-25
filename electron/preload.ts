@@ -107,6 +107,14 @@ contextBridge.exposeInMainWorld('anix', {
     install: () => ipcRenderer.invoke('updater:install'),
     onStatus: (cb: (state: unknown) => void) => onChannel('updater:status', cb as (...args: unknown[]) => void),
   },
+  // Global system hotkeys & remote player actions
+  hotkeys: {
+    getStatus: () => ipcRenderer.invoke('hotkeys:getStatus'),
+    setPaused: (paused: boolean) => ipcRenderer.invoke('hotkeys:setPaused', paused),
+  },
+  player: {
+    onRemoteAction: (cb: (action: string) => void) => onChannel('player:remoteAction', cb as (...args: unknown[]) => void),
+  },
   notify: (title: string, body: string) => ipcRenderer.invoke('system:notify', title, body),
   getAppVersion: () => ipcRenderer.invoke('system:version'),
   onMaximizedChange: (cb: (isMax: boolean) => void) => onChannel('window:maximized', cb as (...args: unknown[]) => void),

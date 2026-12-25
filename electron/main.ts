@@ -139,17 +139,54 @@ function showMainWindow(): void {
   mainWindow.focus();
 }
 
-function registerGhostShortcut(): void {
+let hotkeysPaused = false;
+let hotkeyStatus: Record<string, { accelerator: string; registered: boolean }> = {};
+
+function dispatchRemoteAction(action: string): void {
+  if (miniplayer?.isOpen() && miniplayer.window && !miniplayer.window.isDestroyed()) {
+    miniplayer.window.webContents.send('player:remoteAction', action);
+    return;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('player:remoteAction', action);
+  }
+}
+
+function registerGlobalShortcuts(): void {
   globalShortcut.unregisterAll();
-  const accel = storage.settings.miniPlayer.ghostHotkey || 'CommandOrControl+Shift+G';
-  try {
-    globalShortcut.register(accel, () => {
-      if (miniplayer.isOpen()) {
-        miniplayer.toggleGhostMode();
+  hotkeyStatus = {};
+  const gh = storage?.settings?.globalHotkeys;
+  if (hotkeysPaused || !gh?.enabled) return;
+
+  const entries: Array<[keyof typeof gh, string]> = [
+    ['playPause', gh.playPause],
+    ['nextEpisode', gh.nextEpisode],
+    ['prevEpisode', gh.prevEpisode],
+    ['skipOpening', gh.skipOpening],
+    ['seekBack', gh.seekBack],
+    ['seekForward', gh.seekForward],
+    ['toggleGhost', gh.toggleGhost],
+  ];
+
+  for (const [action, rawAccel] of entries) {
+    const accelerator = (rawAccel || '').trim();
+    if (!accelerator) continue;
+    try {
+      const ok = globalShortcut.register(accelerator, () => {
+        if (action === 'toggleGhost') {
+          if (miniplayer.isOpen()) miniplayer.toggleGhostMode();
+        } else {
+          dispatchRemoteAction(action);
+        }
+      });
+      hotkeyStatus[action] = { accelerator, registered: ok };
+      if (!ok) {
+        console.warn(`[Shortcut] Already in use or unavailable (${action}): ${accelerator}`);
       }
-    });
-  } catch (err) {
-    console.warn('[Shortcut] Failed to register ghost hotkey:', err);
+    } catch (err) {
+      hotkeyStatus[action] = { accelerator, registered: false };
+      console.warn(`[Shortcut] Failed to register (${action}): ${accelerator}`, err);
+    }
   }
 }
 
@@ -191,17 +228,19 @@ function registerIpc(): void {
   // Storage
   ipcMain.handle('storage:getSettings', () => storage.settings);
   ipcMain.handle('storage:updateSettings', (_e, patch: Partial<AppSettings>) => {
-    const prevHotkey = storage.settings.miniPlayer.ghostHotkey;
     const prevRpc = storage.settings.discordRpcEnabled;
     const next = storage.updateSettings(patch);
     if (next.discordRpcEnabled !== prevRpc) {
       void discordRpc.setEnabled(next.discordRpcEnabled);
     }
-    if (next.miniPlayer.ghostHotkey !== prevHotkey) {
-      registerGhostShortcut();
+    if (patch.globalHotkeys !== undefined || patch.miniPlayer?.ghostHotkey !== undefined) {
+      registerGlobalShortcuts();
     }
     updater?.syncSettings();
     mainWindow?.webContents.send('storage:settingsUpdated', next);
+    if (miniplayer?.isOpen() && miniplayer.window && !miniplayer.window.isDestroyed()) {
+      miniplayer.window.webContents.send('storage:settingsUpdated', next);
+    }
     return next;
   });
   ipcMain.handle('storage:getAccounts', () => ({
@@ -276,6 +315,13 @@ function registerIpc(): void {
   );
   ipcMain.handle('system:notify', (_e, title: string, body: string) => tray.notify(title, body));
   ipcMain.handle('system:version', () => app.getVersion());
+
+  // Global hotkeys status & recorder pause
+  ipcMain.handle('hotkeys:getStatus', () => hotkeyStatus);
+  ipcMain.handle('hotkeys:setPaused', (_e, paused: boolean) => {
+    hotkeysPaused = Boolean(paused);
+    registerGlobalShortcuts();
+  });
 
   // Auto-updater
   ipcMain.handle('updater:getState', () => updater.getState());
@@ -363,7 +409,7 @@ app.whenReady().then(async () => {
   });
 
   registerIpc();
-  registerGhostShortcut();
+  registerGlobalShortcuts();
   createMainWindow();
   updater.scheduleStartupCheck();
 });

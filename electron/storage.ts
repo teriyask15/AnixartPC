@@ -25,6 +25,17 @@ export interface MiniPlayerSettings {
   ghostHotkey: string;
 }
 
+export interface GlobalHotkeysSettings {
+  enabled: boolean;
+  playPause: string;
+  nextEpisode: string;
+  prevEpisode: string;
+  skipOpening: string;
+  seekBack: string;
+  seekForward: string;
+  toggleGhost: string;
+}
+
 export interface AppSettings {
   theme: ThemeMode;
   accentColor: string;
@@ -53,6 +64,7 @@ export interface AppSettings {
   autoUpdate: boolean;
   updateRepo: string;
   apiMirrorUrl: string;
+  globalHotkeys: GlobalHotkeysSettings;
   miniPlayer: MiniPlayerSettings;
 }
 
@@ -137,6 +149,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoUpdate: true,
   updateRepo: 'teriyask15/AnixartPC',
   apiMirrorUrl: 'https://api-s.anixsekai.com',
+  globalHotkeys: {
+    enabled: true,
+    playPause: 'CommandOrControl+Alt+Space',
+    nextEpisode: 'CommandOrControl+Alt+Right',
+    prevEpisode: 'CommandOrControl+Alt+Left',
+    skipOpening: 'CommandOrControl+Alt+S',
+    seekBack: '',
+    seekForward: '',
+    toggleGhost: 'CommandOrControl+Shift+G',
+  },
   miniPlayer: {
     defaultPreset: 'm',
     customWidth: 560,
@@ -198,11 +220,20 @@ export class AppStorage {
       : rawRepo;
     const rawRate = Number(partial?.playbackRate);
     const playbackRate = Number.isFinite(rawRate) ? Math.max(0.25, Math.min(5, rawRate)) : 1;
+    const mergedHotkeys: GlobalHotkeysSettings = {
+      ...DEFAULT_SETTINGS.globalHotkeys,
+      ...(partial?.globalHotkeys ?? {}),
+    };
+    if (partial?.miniPlayer?.ghostHotkey && !partial?.globalHotkeys?.toggleGhost) {
+      mergedHotkeys.toggleGhost = partial.miniPlayer.ghostHotkey;
+    }
+    mergedMini.ghostHotkey = mergedHotkeys.toggleGhost;
     return {
       ...DEFAULT_SETTINGS,
       ...partial,
       updateRepo,
       playbackRate,
+      globalHotkeys: mergedHotkeys,
       miniPlayer: mergedMini,
     };
   }
@@ -249,13 +280,26 @@ export class AppStorage {
   }
 
   public updateSettings(patch: Partial<AppSettings>): AppSettings {
+    const nextHotkeys: GlobalHotkeysSettings = {
+      ...this.settings.globalHotkeys,
+      ...(patch.globalHotkeys ?? {}),
+    };
+    if (patch.miniPlayer?.ghostHotkey !== undefined && patch.globalHotkeys?.toggleGhost === undefined) {
+      nextHotkeys.toggleGhost = patch.miniPlayer.ghostHotkey;
+    }
+    const nextMini: MiniPlayerSettings = {
+      ...this.settings.miniPlayer,
+      ...(patch.miniPlayer ?? {}),
+      ghostHotkey: nextHotkeys.toggleGhost,
+    };
+    const nextRateRaw = patch.playbackRate !== undefined ? Number(patch.playbackRate) : this.settings.playbackRate;
+    const playbackRate = Number.isFinite(nextRateRaw) ? Math.max(0.25, Math.min(5, nextRateRaw)) : 1;
     this.settings = {
       ...this.settings,
       ...patch,
-      miniPlayer: {
-        ...this.settings.miniPlayer,
-        ...(patch.miniPlayer ?? {}),
-      },
+      playbackRate,
+      globalHotkeys: nextHotkeys,
+      miniPlayer: nextMini,
     };
     this.writeJson('settings.json', this.settings);
     return this.settings;

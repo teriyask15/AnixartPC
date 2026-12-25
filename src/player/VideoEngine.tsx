@@ -59,7 +59,23 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const playbackRateRef = useRef(playbackRate);
+  const volumeRef = useRef(volume);
   const [anime4kActive, setAnime4kActive] = useState(false);
+
+  playbackRateRef.current = playbackRate;
+  volumeRef.current = volume;
+
+  const applyMediaProps = (video: HTMLVideoElement) => {
+    const safeRate = Math.max(0.25, Math.min(5, Number(playbackRateRef.current) || 1));
+    const safeVol = Math.max(0, Math.min(1, Number(volumeRef.current)));
+    video.preservesPitch = true;
+    video.defaultPlaybackRate = safeRate;
+    video.playbackRate = safeRate;
+    if (Number.isFinite(safeVol)) {
+      video.volume = safeVol;
+    }
+  };
 
   // Expose imperative handle
   useEffect(() => {
@@ -87,9 +103,12 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
         if (videoRef.current) videoRef.current.volume = Math.max(0, Math.min(1, vol));
       },
       setPlaybackRate: (rate: number) => {
+        playbackRateRef.current = rate;
         if (videoRef.current) {
+          const safe = Math.max(0.25, Math.min(5, Number(rate) || 1));
           videoRef.current.preservesPitch = true;
-          videoRef.current.playbackRate = Math.max(0.25, Math.min(5, rate));
+          videoRef.current.defaultPlaybackRate = safe;
+          videoRef.current.playbackRate = safe;
         }
       },
       getCurrentTime: () => videoRef.current?.currentTime ?? 0,
@@ -124,9 +143,7 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
           seekToTarget();
         }
       }
-      video.volume = Math.max(0, Math.min(1, volume));
-      video.preservesPitch = true;
-      video.playbackRate = Math.max(0.25, Math.min(5, playbackRate));
+      applyMediaProps(video);
       onReady?.();
       if (autoPlay) {
         void video.play().catch(() => {});
@@ -187,8 +204,10 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
 
   useEffect(() => {
     if (videoRef.current) {
+      const safe = Math.max(0.25, Math.min(5, Number(playbackRate) || 1));
       videoRef.current.preservesPitch = true;
-      videoRef.current.playbackRate = Math.max(0.25, Math.min(5, playbackRate));
+      videoRef.current.defaultPlaybackRate = safe;
+      videoRef.current.playbackRate = safe;
     }
   }, [playbackRate]);
 
@@ -299,7 +318,12 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
           }
           onTimeUpdate?.(v.currentTime, Number.isFinite(v.duration) ? v.duration : 0, bufEnd);
         }}
-        onPlay={() => onPlayState?.(true)}
+        onLoadedMetadata={(e) => applyMediaProps(e.currentTarget)}
+        onCanPlay={(e) => applyMediaProps(e.currentTarget)}
+        onPlay={(e) => {
+          applyMediaProps(e.currentTarget);
+          onPlayState?.(true);
+        }}
         onPause={() => onPlayState?.(false)}
         onEnded={() => onEnded?.()}
         onError={() => onError?.('Не удалось воспроизвести видеопоток')}

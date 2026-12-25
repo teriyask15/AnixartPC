@@ -115,6 +115,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   const syncedHistoryRef = useRef<Set<string>>(new Set());
   const syncedWatchedRef = useRef<Set<string>>(new Set());
   const hideTimerRef = useRef<number | null>(null);
+  const remoteHandlerRef = useRef<(action: string) => void>(() => {});
 
   const safeEpIndex = epIndex ?? 0;
   const title = localTitle || release.title_ru || release.title_original || 'Аниме';
@@ -576,6 +577,66 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [applyRate, detachToMini, fullscreen, parsed, rate, settings.skipOpSeconds, toast, toggleFullscreen, wakeControls]);
+
+  // Keep rate in sync when updated in Settings or Mini-Player
+  useEffect(() => {
+    const saved = Math.max(0.25, Math.min(5, settings.playbackRate || 1));
+    setRate(saved);
+  }, [settings.playbackRate]);
+
+  // Listen for system-wide global hotkeys dispatched from main process
+  useEffect(() => {
+    return window.anix.player.onRemoteAction((action) => {
+      remoteHandlerRef.current(action);
+    });
+  }, []);
+
+  useEffect(() => {
+    remoteHandlerRef.current = (action: string) => {
+      switch (action) {
+        case 'playPause':
+          engineRef.current?.togglePlay();
+          wakeControls();
+          break;
+        case 'nextEpisode':
+          setAutoNextTimer(null);
+          if (safeEpIndex < episodes.length - 1) {
+            goToEpisodeIndex(safeEpIndex + 1);
+            toast(`Серия: ${episodes[safeEpIndex + 1]?.name || safeEpIndex + 2}`, 'info');
+          }
+          wakeControls();
+          break;
+        case 'prevEpisode':
+          setAutoNextTimer(null);
+          if (safeEpIndex > 0) {
+            goToEpisodeIndex(safeEpIndex - 1);
+            toast(`Серия: ${episodes[safeEpIndex - 1]?.name || safeEpIndex}`, 'info');
+          }
+          wakeControls();
+          break;
+        case 'skipOpening': {
+          const cur = engineRef.current?.getCurrentTime() ?? currentTime;
+          if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
+            engineRef.current?.seek(parsed.opening.stop);
+            toast('Опенинг пропущен', 'info');
+          } else {
+            engineRef.current?.seek(cur + settings.skipOpSeconds);
+            toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+          }
+          wakeControls();
+          break;
+        }
+        case 'seekBack':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? currentTime) - 5);
+          wakeControls();
+          break;
+        case 'seekForward':
+          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? currentTime) + 5);
+          wakeControls();
+          break;
+      }
+    };
+  }, [currentTime, episodes, goToEpisodeIndex, parsed, safeEpIndex, settings.skipOpSeconds, toast, wakeControls]);
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
