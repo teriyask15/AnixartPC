@@ -67,6 +67,7 @@ const FALLBACK_SETTINGS: AppSettings = {
   discordRpcEnabled: false,
   minimizeToTray: false,
   desktopNotifications: true,
+  hardwareAcceleration: true,
   autoUpdate: true,
   updateRepo: 'teriyask15/AnixartPC',
   apiMirrorUrl: 'https://api-s.anixsekai.com',

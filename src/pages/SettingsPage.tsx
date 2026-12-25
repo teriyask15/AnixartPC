@@ -312,6 +312,17 @@ export const SettingsPage: React.FC = () => {
               onChange={(e) => void updateSettings({ ambientGlow: e.target.checked })}
             />
           </label>
+          <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[var(--bg-input)]">
+            <span>Аппаратное ускорение GPU (отключите при зависании/артефактах окна — нужен перезапуск)</span>
+            <input
+              type="checkbox"
+              checked={settings.hardwareAcceleration ?? true}
+              onChange={(e) => {
+                void updateSettings({ hardwareAcceleration: e.target.checked });
+                toast('Перезапустите приложение, чтобы применить настройку GPU', 'info');
+              }}
+            />
+          </label>
         </div>
       </section>
 
@@ -459,7 +470,7 @@ export const SettingsPage: React.FC = () => {
               onClick={() => void window.anix.updater.install()}
               className="btn-primary flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-emerald-600"
             >
-              <RefreshCw size={13} /> Перезапустить и установить v{updateState.latestVersion}
+              <RefreshCw size={13} /> Обновить и перезапустить v{updateState.latestVersion}
             </button>
           )}
         </div>

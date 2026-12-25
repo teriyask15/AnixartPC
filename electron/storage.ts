@@ -49,6 +49,7 @@ export interface AppSettings {
   discordRpcEnabled: boolean;
   minimizeToTray: boolean;
   desktopNotifications: boolean;
+  hardwareAcceleration: boolean;
   autoUpdate: boolean;
   updateRepo: string;
   apiMirrorUrl: string;
@@ -132,6 +133,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   discordRpcEnabled: false,
   minimizeToTray: false,
   desktopNotifications: true,
+  hardwareAcceleration: true,
   autoUpdate: true,
   updateRepo: 'teriyask15/AnixartPC',
   apiMirrorUrl: 'https://api-s.anixsekai.com',

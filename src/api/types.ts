@@ -45,6 +45,7 @@ export interface AppSettings {
   discordRpcEnabled: boolean;
   minimizeToTray: boolean;
   desktopNotifications: boolean;
+  hardwareAcceleration: boolean;
   autoUpdate: boolean;
   updateRepo: string;
   apiMirrorUrl: string;

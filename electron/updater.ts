@@ -315,6 +315,7 @@ export class AppUpdaterManager {
   public installNow(beforeQuit: () => void): void {
     if (!app.isPackaged || !this.autoUpdater) return;
     beforeQuit();
-    this.autoUpdater.quitAndInstall(false, true);
+    // isSilent=true hides the NSIS wizard; isForceRunAfter=true relaunches straight to the main window
+    this.autoUpdater.quitAndInstall(true, true);
   }
 }

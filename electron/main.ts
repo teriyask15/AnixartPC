@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, shell, dialog, globalShortcut } from 'electron';
+import fs from 'node:fs';
 import path from 'node:path';
 import { AppStorage, AppSettings, WatchProgressEntry, DubPreference, SavedAccount } from './storage';
 import { AnixartService, AnixRequestPayload } from './anixartService';
@@ -12,6 +13,21 @@ import { TrayManager } from './tray';
 import { AppUpdaterManager } from './updater';
 
 const isDev = process.argv.includes('--dev') || !app.isPackaged && process.env.VITE_DEV === '1';
+
+// Prevent Windows DirectComposition/MPO video overlay swapchain freezes and visual artifacts
+app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
+
+// Optional user setting to disable GPU hardware acceleration completely
+try {
+  const settingsPath = path.join(app.getPath('userData'), 'anixart-pc-data', 'settings.json');
+  if (fs.existsSync(settingsPath)) {
+    const raw = fs.readFileSync(settingsPath, 'utf8').replace(/^\uFEFF/, '');
+    const parsed = JSON.parse(raw) as { hardwareAcceleration?: boolean };
+    if (parsed.hardwareAcceleration === false) {
+      app.disableHardwareAcceleration();
+    }
+  }
+} catch {}
 
 process.on('uncaughtException', (err) => {
   console.error('[Main] Uncaught exception:', err);
@@ -268,12 +284,25 @@ function registerIpc(): void {
   ipcMain.handle('updater:install', () => {
     updater.installNow(() => {
       isQuitting = true;
+      mainWindow?.removeAllListeners('close');
       miniplayer?.close();
       tray?.destroy();
       proxy?.stop();
     });
   });
 }
+
+app.on('child-process-gone', (_event, details) => {
+  if (details.type === 'GPU') {
+    console.warn('[Main] GPU process gone:', details.reason, 'exitCode=', details.exitCode);
+    setTimeout(() => {
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.invalidate();
+        if (miniplayer?.window && !miniplayer.window.isDestroyed()) miniplayer.window.webContents.invalidate();
+      } catch {}
+    }, 250);
+  }
+});
 
 app.on('second-instance', () => {
   showMainWindow();

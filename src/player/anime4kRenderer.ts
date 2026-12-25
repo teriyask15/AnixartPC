@@ -28,12 +28,23 @@ export function computeTargetDimensions(
   nativeWidth: number,
   nativeHeight: number,
   preset: Anime4KPreset,
+  displayWidth?: number,
+  displayHeight?: number,
+  dpr = 1,
 ): { width: number; height: number } {
   if (preset === 'cnnM') {
     return { width: nativeWidth, height: nativeHeight };
   }
-  const scale = Math.min(2, 3840 / nativeWidth, 2160 / nativeHeight);
-  const effectiveScale = Math.max(1, scale);
+  const maxScale = Math.max(1, Math.min(2, 3840 / nativeWidth, 2160 / nativeHeight));
+  let effectiveScale = maxScale;
+  if (displayWidth && displayHeight && displayWidth > 0 && displayHeight > 0) {
+    const safeDpr = Math.max(1, Math.min(2, dpr || 1));
+    const displayScale = Math.min(
+      (displayWidth * safeDpr) / nativeWidth,
+      (displayHeight * safeDpr) / nativeHeight,
+    );
+    effectiveScale = Math.max(1, Math.min(maxScale, displayScale));
+  }
   return {
     width: Math.max(1, Math.round(nativeWidth * effectiveScale)),
     height: Math.max(1, Math.round(nativeHeight * effectiveScale)),
@@ -80,8 +91,10 @@ export async function renderAnime4K(
   }
 
   let context: any = null;
+  let inputTexture: any = null;
   let callbackId: number | undefined;
   let cleanedUp = false;
+  let frameInFlight = false;
 
   const cleanup = () => {
     if (cleanedUp) return;
@@ -92,6 +105,9 @@ export async function renderAnime4K(
       } catch {}
     }
     video.removeEventListener('seeked', onSeeked);
+    try {
+      inputTexture?.destroy();
+    } catch {}
     try {
       context?.unconfigure();
     } catch {}
@@ -115,15 +131,24 @@ export async function renderAnime4K(
     reportError(event?.error || 'WebGPU uncaptured error');
   });
 
-  // Set exact aspect-preserving backing buffer resolution BEFORE configuring WebGPU context
-  const targetDimensions = computeTargetDimensions(nativeWidth, nativeHeight, preset);
+  // Set exact aspect-preserving backing buffer resolution capped to actual display size BEFORE configuring WebGPU context
+  const dispW = canvas.clientWidth || video.clientWidth || 0;
+  const dispH = canvas.clientHeight || video.clientHeight || 0;
+  const targetDimensions = computeTargetDimensions(
+    nativeWidth,
+    nativeHeight,
+    preset,
+    dispW,
+    dispH,
+    window.devicePixelRatio || 1,
+  );
   const nativeDimensions = { width: nativeWidth, height: nativeHeight };
   canvas.width = targetDimensions.width;
   canvas.height = targetDimensions.height;
 
   device.pushErrorScope('validation');
 
-  const inputTexture = device.createTexture({
+  inputTexture = device.createTexture({
     size: [nativeDimensions.width, nativeDimensions.height],
     format: 'rgba16float',
     usage:
@@ -167,7 +192,7 @@ export async function renderAnime4K(
   });
 
   function drawFrame() {
-    if (signal.aborted || video.readyState < video.HAVE_CURRENT_DATA) return;
+    if (signal.aborted || frameInFlight || document.hidden || video.readyState < video.HAVE_CURRENT_DATA) return;
     if (!video.videoWidth || !video.videoHeight) return;
     device.queue.copyExternalImageToTexture(
       { source: video },
@@ -190,7 +215,11 @@ export async function renderAnime4K(
     pass.setBindGroup(0, bindings);
     pass.draw(3);
     pass.end();
+    frameInFlight = true;
     device.queue.submit([encoder.finish()]);
+    void device.queue.onSubmittedWorkDone().finally(() => {
+      frameInFlight = false;
+    });
   }
 
   function onSeeked() {
