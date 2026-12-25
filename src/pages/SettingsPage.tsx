@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Activity,
+  Download,
   ExternalLink,
   Gamepad2,
   Palette,
@@ -15,7 +16,7 @@ import type { Anime4KPreset, DetectedPlayer, MiniPlayerPreset, MirrorStatus, Sna
 const ACCENTS = ['#f43f5e', '#8b5cf6', '#3b82f6', '#10b981', '#f59e0b', '#ec4899'];
 
 export const SettingsPage: React.FC = () => {
-  const { settings, updateSettings, toast } = useApp();
+  const { settings, updateSettings, updateState, toast } = useApp();
   const [detected, setDetected] = useState<DetectedPlayer[]>([]);
   const [mirrors, setMirrors] = useState<MirrorStatus[]>([]);
   const [checkingMirrors, setCheckingMirrors] = useState(false);
@@ -325,6 +326,99 @@ export const SettingsPage: React.FC = () => {
               onChange={(e) => void updateSettings({ minimizeToTray: e.target.checked })}
             />
           </label>
+        </div>
+      </section>
+
+      {/* Auto-updates */}
+      <section className="surface-card p-5 space-y-4">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <Download size={16} className="text-[var(--accent)]" /> Обновления приложения
+          </h2>
+          <span className="text-xs text-[var(--text-muted)] font-mono">
+            v{updateState?.currentVersion || '1.0.0'}
+          </span>
+        </div>
+
+        <label className="flex items-center justify-between p-2.5 rounded-xl bg-[var(--bg-input)] text-xs">
+          <span>Автоматически проверять и скачивать обновления</span>
+          <input
+            type="checkbox"
+            checked={settings.autoUpdate}
+            onChange={(e) => void updateSettings({ autoUpdate: e.target.checked })}
+          />
+        </label>
+
+        <label className="block space-y-1 text-xs">
+          <span className="text-[var(--text-secondary)]">
+            Репозиторий GitHub для обновлений (`owner/repo`)
+          </span>
+          <input
+            value={settings.updateRepo}
+            onChange={(e) => void updateSettings({ updateRepo: e.target.value })}
+            placeholder={updateState?.configuredRepo || 'username/AnixartPC'}
+            className="input-field w-full px-3 py-2 text-xs font-mono"
+          />
+        </label>
+
+        {updateState?.status === 'downloading' && (
+          <div className="space-y-1">
+            <div className="h-2 rounded-full bg-[var(--bg-input)] overflow-hidden">
+              <div
+                className="h-full bg-[var(--accent)] transition-[width] duration-200"
+                style={{ width: `${updateState.percent ?? 0}%` }}
+              />
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              {updateState.message || `Загрузка: ${updateState.percent ?? 0}%`}
+            </div>
+          </div>
+        )}
+
+        {updateState?.message && updateState.status !== 'downloading' && (
+          <div
+            className={`text-xs ${
+              updateState.status === 'error'
+                ? 'text-rose-400'
+                : updateState.status === 'downloaded'
+                  ? 'text-emerald-400 font-semibold'
+                  : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            {updateState.message}
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={updateState?.status === 'checking' || updateState?.status === 'downloading'}
+            onClick={() => void window.anix.updater.check()}
+            className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"
+          >
+            <RefreshCw size={13} className={updateState?.status === 'checking' ? 'animate-spin' : ''} />
+            Проверить обновления
+          </button>
+
+          {updateState?.status === 'available' && (
+            <button
+              type="button"
+              onClick={() => void window.anix.updater.download()}
+              className="btn-primary flex items-center gap-1.5 px-3.5 py-1.5 text-xs"
+            >
+              <Download size={13} /> Скачать v{updateState.latestVersion}
+            </button>
+          )}
+
+          {updateState?.status === 'downloaded' && (
+            <button
+              type="button"
+              onClick={() => void window.anix.updater.install()}
+              className="btn-primary flex items-center gap-1.5 px-3.5 py-1.5 text-xs bg-emerald-600"
+            >
+              <RefreshCw size={13} /> Перезапустить и установить v{updateState.latestVersion}
+            </button>
+          )}
         </div>
       </section>
 

@@ -7,7 +7,7 @@
   "main": "dist-electron/main.js",
   "scripts": {
     "dev:vite": "vite",
-    "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --outfile=dist-electron/main.js --external:electron --external:anixartjs --external:@xhayper/discord-rpc && esbuild electron/preload.ts --bundle --platform=node --format=cjs --outfile=dist-electron/preload.js --external:electron",
+    "build:electron": "esbuild electron/main.ts --bundle --platform=node --format=cjs --outfile=dist-electron/main.js --external:electron --external:anixartjs --external:@xhayper/discord-rpc --external:electron-updater && esbuild electron/preload.ts --bundle --platform=node --format=cjs --outfile=dist-electron/preload.js --external:electron",
     "build:web": "vite build",
     "build": "npm run build:electron && npm run build:web",
     "typecheck": "tsc --noEmit",
@@ -52,12 +52,20 @@
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
       "artifactName": "Anixart-PC-Setup-${version}.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "YOUR_GITHUB_USERNAME",
+        "repo": "AnixartPC"
+      }
+    ]
   },
   "dependencies": {
     "@xhayper/discord-rpc": "^1.5.1",
     "anime4k-webgpu": "^1.0.0",
     "anixartjs": "^1.3.1",
+    "electron-updater": "^6.8.11",
     "hls.js": "^1.6.2",
     "lucide-react": "^0.511.0",
     "qrcode": "^1.5.4",

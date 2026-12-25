@@ -28,6 +28,7 @@ export const TitleBar: React.FC = () => {
     activeAccount,
     setAuthOpen,
     miniStatus,
+    updateState,
   } = useApp();
 
   const [maximized, setMaximized] = useState(false);
@@ -91,6 +92,38 @@ export const TitleBar: React.FC = () => {
 
       {/* Right: Status pills + Account + Window Controls */}
       <div className="flex items-center gap-1 app-no-drag">
+        {updateState?.status === 'downloaded' && (
+          <button
+            type="button"
+            onClick={() => void window.anix.updater.install()}
+            title="Перезапустить и установить обновление"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 hover:bg-emerald-500/30 cursor-pointer animate-pulse"
+          >
+            <Download size={13} />
+            <span>Обновить v{updateState.latestVersion}</span>
+          </button>
+        )}
+        {updateState?.status === 'downloading' && (
+          <button
+            type="button"
+            onClick={() => navigate({ page: 'settings' })}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-[var(--accent-soft)] text-[var(--accent)] cursor-pointer"
+          >
+            <Download size={13} />
+            <span>{updateState.percent ?? 0}%</span>
+          </button>
+        )}
+        {updateState?.status === 'available' && (
+          <button
+            type="button"
+            onClick={() => navigate({ page: 'settings' })}
+            className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-sky-500/15 text-sky-400 hover:bg-sky-500/25 cursor-pointer"
+          >
+            <Download size={13} />
+            <span>v{updateState.latestVersion}</span>
+          </button>
+        )}
+
         {miniStatus.open && (
           <button
             type="button"

@@ -54,6 +54,18 @@ npm run dist:win
 
 Готовый установщик появится в `release/Anixart-PC-Setup-1.0.0.exe`.
 
+## Автообновление через GitHub Releases
+
+Приложение умеет автоматически проверять, скачивать и устанавливать новые версии (через `electron-updater` + `latest.yml`).
+
+1. Укажи свой репозиторий в `package.json` → `build.publish[0]` (`owner` и `repo`) — или прямо в приложении в **Настройки → Обновления приложения**.
+2. Для выпуска новой версии увеличь `version` в `package.json` (например, `1.0.1`), закоммить и отправь тег:
+   ```bash
+   git tag v1.0.1
+   git push origin main --tags
+   ```
+3. GitHub Actions (`.github/workflows/release.yml`) сам соберёт и выложит в Releases файлы `Anixart-PC-Setup-1.0.1.exe`, `.blockmap` и `latest.yml` — у всех друзей появится кнопка **«Обновить v1.0.1»** прямо в шапке приложения.
+
 ## Как залить в GitHub
 
 ```bash

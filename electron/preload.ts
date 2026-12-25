@@ -95,6 +95,14 @@ contextBridge.exposeInMainWorld('anix', {
   discord: {
     setActivity: (input: unknown) => ipcRenderer.invoke('discord:setActivity', input),
   },
+  // Auto-updater
+  updater: {
+    getState: () => ipcRenderer.invoke('updater:getState'),
+    check: () => ipcRenderer.invoke('updater:check'),
+    download: () => ipcRenderer.invoke('updater:download'),
+    install: () => ipcRenderer.invoke('updater:install'),
+    onStatus: (cb: (state: unknown) => void) => onChannel('updater:status', cb as (...args: unknown[]) => void),
+  },
   notify: (title: string, body: string) => ipcRenderer.invoke('system:notify', title, body),
   getAppVersion: () => ipcRenderer.invoke('system:version'),
   onMaximizedChange: (cb: (isMax: boolean) => void) => onChannel('window:maximized', cb as (...args: unknown[]) => void),

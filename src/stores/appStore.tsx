@@ -8,6 +8,7 @@ import type {
   Profile,
   Release,
   SavedAccount,
+  UpdateState,
   WatchProgressEntry,
 } from '../api/types';
 
@@ -59,6 +60,8 @@ const FALLBACK_SETTINGS: AppSettings = {
   discordRpcEnabled: false,
   minimizeToTray: false,
   desktopNotifications: true,
+  autoUpdate: true,
+  updateRepo: '',
   apiMirrorUrl: 'https://api-s.anixsekai.com',
   miniPlayer: {
     defaultPreset: 'm',
@@ -115,6 +118,7 @@ interface AppContextValue {
   refreshUnread: () => Promise<void>;
 
   miniStatus: { open: boolean; ghost: boolean };
+  updateState: UpdateState | null;
   openInMiniPlayer: (payload: MiniPlayerPayload, preset?: MiniPlayerPreset) => Promise<void>;
   openReleaseInMiniPlayer: (releaseId: number, preset?: MiniPlayerPreset) => Promise<void>;
 
@@ -140,6 +144,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [downloads, setDownloads] = useState<DownloadEntry[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [miniStatus, setMiniStatus] = useState({ open: false, ghost: false });
+  const [updateState, setUpdateState] = useState<UpdateState | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const toastId = useRef(1);
 
@@ -356,6 +361,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const unsubDl = window.anix.downloads.onUpdate((list) => setDownloads(list));
     const unsubMiniStatus = window.anix.miniplayer.onStatus((st) => setMiniStatus(st));
+    void window.anix.updater.getState().then(setUpdateState).catch(() => {});
+    const unsubUpdater = window.anix.updater.onStatus((st) => {
+      setUpdateState(st);
+      if (st.status === 'downloaded' && st.latestVersion) {
+        toast(`Обновление v${st.latestVersion} готово к установке!`, 'success');
+      }
+    });
     const unsubReturn = window.anix.miniplayer.onReturnToMain(async (payload) => {
       try {
         const relRes = await AnixApi.release.get(payload.releaseId);
@@ -386,6 +398,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => {
       unsubDl();
       unsubMiniStatus();
+      unsubUpdater();
       unsubReturn();
     };
   }, [navigate]);
@@ -449,6 +462,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         unreadCount,
         refreshUnread,
         miniStatus,
+        updateState,
         openInMiniPlayer,
         openReleaseInMiniPlayer,
         toasts,

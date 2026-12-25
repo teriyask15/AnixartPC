@@ -43,6 +43,8 @@ export interface AppSettings {
   discordRpcEnabled: boolean;
   minimizeToTray: boolean;
   desktopNotifications: boolean;
+  autoUpdate: boolean;
+  updateRepo: string;
   apiMirrorUrl: string;
   miniPlayer: MiniPlayerSettings;
 }
@@ -430,6 +432,20 @@ export interface DetectedPlayer {
   path: string;
 }
 
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'not-available' | 'error';
+  currentVersion: string;
+  latestVersion?: string;
+  releaseNotes?: string;
+  percent?: number;
+  bytesPerSecond?: number;
+  transferred?: number;
+  total?: number;
+  message?: string;
+  configuredRepo?: string;
+  isPackaged: boolean;
+}
+
 export interface MirrorStatus {
   url: string;
   ok: boolean;
@@ -536,6 +552,13 @@ export interface AnixBridge {
       largeImageText?: string;
       startTimestamp?: number;
     } | null) => Promise<boolean>;
+  };
+  updater: {
+    getState: () => Promise<UpdateState>;
+    check: () => Promise<UpdateState>;
+    download: () => Promise<UpdateState>;
+    install: () => Promise<void>;
+    onStatus: (cb: (state: UpdateState) => void) => () => void;
   };
   notify: (title: string, body: string) => Promise<void>;
   getAppVersion: () => Promise<string>;

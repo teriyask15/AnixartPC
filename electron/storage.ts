@@ -47,6 +47,8 @@ export interface AppSettings {
   discordRpcEnabled: boolean;
   minimizeToTray: boolean;
   desktopNotifications: boolean;
+  autoUpdate: boolean;
+  updateRepo: string;
   apiMirrorUrl: string;
   miniPlayer: MiniPlayerSettings;
 }
@@ -126,6 +128,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   discordRpcEnabled: false,
   minimizeToTray: false,
   desktopNotifications: true,
+  autoUpdate: true,
+  updateRepo: '',
   apiMirrorUrl: 'https://api-s.anixsekai.com',
   miniPlayer: {
     defaultPreset: 'm',

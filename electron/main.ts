@@ -9,6 +9,7 @@ import { DownloadManager, EnqueueDownloadInput } from './downloader';
 import { detectExternalPlayers, launchExternalPlayer } from './externalPlayer';
 import { DiscordRpcManager, DiscordActivityInput } from './discordRpc';
 import { TrayManager } from './tray';
+import { AppUpdaterManager } from './updater';
 
 const isDev = process.argv.includes('--dev') || !app.isPackaged && process.env.VITE_DEV === '1';
 
@@ -45,6 +46,7 @@ let miniplayer: MiniPlayerManager;
 let downloader: DownloadManager;
 let discordRpc: DiscordRpcManager;
 let tray: TrayManager;
+let updater: AppUpdaterManager;
 
 function createMainWindow(): void {
   mainWindow = new BrowserWindow({
@@ -182,6 +184,7 @@ function registerIpc(): void {
     if (next.miniPlayer.ghostHotkey !== prevHotkey) {
       registerGhostShortcut();
     }
+    updater?.syncSettings();
     return next;
   });
   ipcMain.handle('storage:getAccounts', () => ({
@@ -249,6 +252,19 @@ function registerIpc(): void {
   );
   ipcMain.handle('system:notify', (_e, title: string, body: string) => tray.notify(title, body));
   ipcMain.handle('system:version', () => app.getVersion());
+
+  // Auto-updater
+  ipcMain.handle('updater:getState', () => updater.getState());
+  ipcMain.handle('updater:check', () => updater.check(false));
+  ipcMain.handle('updater:download', () => updater.download());
+  ipcMain.handle('updater:install', () => {
+    updater.installNow(() => {
+      isQuitting = true;
+      miniplayer?.close();
+      tray?.destroy();
+      proxy?.stop();
+    });
+  });
 }
 
 app.on('second-instance', () => {
@@ -301,9 +317,15 @@ app.whenReady().then(async () => {
   });
   tray.init();
 
+  updater = new AppUpdaterManager(storage);
+  updater.setOnChange((state) => {
+    mainWindow?.webContents.send('updater:status', state);
+  });
+
   registerIpc();
   registerGhostShortcut();
   createMainWindow();
+  updater.scheduleStartupCheck();
 });
 
 app.on('before-quit', () => {
