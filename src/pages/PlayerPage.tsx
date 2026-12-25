@@ -454,71 +454,99 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     await window.anix.window.setFullScreen(next);
   }, [fullscreen]);
 
-  // Keyboard shortcuts
+  const wakeControls = useCallback(() => {
+    setControlsVisible(true);
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    hideTimerRef.current = window.setTimeout(() => {
+      if (playing && !miniMenuOpen) setControlsVisible(false);
+    }, 2800);
+  }, [playing, miniMenuOpen]);
+
+  // Keyboard shortcuts (layout-independent via e.code so hotkeys work on RU and EN layouts)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      switch (e.key.toLowerCase()) {
-        case ' ':
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'TEXTAREA' ||
+        target?.isContentEditable ||
+        tag === 'SELECT' ||
+        (tag === 'INPUT' && !['range', 'button', 'checkbox'].includes((target as HTMLInputElement).type))
+      ) {
+        return;
+      }
+      if (e.code === 'Escape') {
+        if (fullscreen) void toggleFullscreen();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      switch (e.code) {
+        case 'Space':
           e.preventDefault();
           engineRef.current?.togglePlay();
+          wakeControls();
           break;
-        case 'arrowleft':
+        case 'ArrowLeft':
+          e.preventDefault();
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) - 5);
+          wakeControls();
           break;
-        case 'arrowright':
+        case 'ArrowRight':
+          e.preventDefault();
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + 5);
+          wakeControls();
           break;
-        case 's':
-          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + settings.skipOpSeconds);
-          toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+        case 'KeyS': {
+          e.preventDefault();
+          const cur = engineRef.current?.getCurrentTime() ?? 0;
+          if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
+            engineRef.current?.seek(parsed.opening.stop);
+            toast('Опенинг пропущен', 'info');
+          } else {
+            engineRef.current?.seek(cur + settings.skipOpSeconds);
+            toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+          }
+          wakeControls();
           break;
-        case 'f':
+        }
+        case 'KeyF':
+          e.preventDefault();
           void toggleFullscreen();
           break;
-        case 'p':
+        case 'KeyP':
+          e.preventDefault();
           void detachToMini();
           break;
-        case 'm':
+        case 'KeyM':
+          e.preventDefault();
           setMuted((m) => !m);
+          wakeControls();
           break;
-        case ',':
-        case '<': {
+        case 'Comma': {
           setRate((cur) => {
             const idx = SPEED_OPTIONS.indexOf(cur);
             const next = idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
             toast(`Скорость: ${next}x`, 'info');
             return next;
           });
+          wakeControls();
           break;
         }
-        case '.':
-        case '>': {
+        case 'Period': {
           setRate((cur) => {
             const idx = SPEED_OPTIONS.indexOf(cur);
             const next = idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
             toast(`Скорость: ${next}x`, 'info');
             return next;
           });
+          wakeControls();
           break;
         }
-        case 'escape':
-          if (fullscreen) void toggleFullscreen();
-          break;
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [detachToMini, fullscreen, settings.skipOpSeconds, toast, toggleFullscreen]);
-
-  const wakeControls = () => {
-    setControlsVisible(true);
-    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
-    hideTimerRef.current = window.setTimeout(() => {
-      if (playing && !miniMenuOpen) setControlsVisible(false);
-    }, 2800);
-  };
+  }, [detachToMini, fullscreen, parsed, settings.skipOpSeconds, toast, toggleFullscreen, wakeControls]);
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
@@ -644,7 +672,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               <Sparkles size={13} className={settings.anime4kPreset !== 'off' ? 'text-[var(--accent)]' : 'text-white/60'} />
               <select
                 value={settings.anime4kPreset}
-                onChange={(e) => void updateSettings({ anime4kPreset: e.target.value as Anime4KPreset })}
+                onChange={(e) => {
+                  void updateSettings({ anime4kPreset: e.target.value as Anime4KPreset });
+                  e.currentTarget.blur();
+                }}
                 className="bg-transparent outline-none text-xs cursor-pointer"
                 title="Anime4K WebGPU апскейлинг"
               >
@@ -795,6 +826,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
                   value={selectedType?.id ?? ''}
                   onChange={(e) => {
                     const t = types.find((x) => x.id === Number(e.target.value));
+                    e.currentTarget.blur();
                     if (!t) return;
                     const saved = engineRef.current?.getCurrentTime() ?? 0;
                     setSeekTarget(saved);
@@ -817,6 +849,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
                   value={selectedSource?.id ?? ''}
                   onChange={(e) => {
                     const s = sources.find((x) => x.id === Number(e.target.value));
+                    e.currentTarget.blur();
                     if (!s) return;
                     const saved = engineRef.current?.getCurrentTime() ?? 0;
                     setSeekTarget(saved);
@@ -837,7 +870,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               {episodes.length > 0 && (
                 <select
                   value={safeEpIndex}
-                  onChange={(e) => goToEpisodeIndex(Number(e.target.value))}
+                  onChange={(e) => {
+                    goToEpisodeIndex(Number(e.target.value));
+                    e.currentTarget.blur();
+                  }}
                   className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
                 >
                   {episodes.map((e, i) => (
@@ -852,7 +888,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               {parsed && parsed.qualities.length > 1 && (
                 <select
                   value={quality}
-                  onChange={(e) => void changeQuality(e.target.value)}
+                  onChange={(e) => {
+                    void changeQuality(e.target.value);
+                    e.currentTarget.blur();
+                  }}
                   className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
                 >
                   {parsed.qualities.map((q) => (
@@ -866,7 +905,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               {/* Speed */}
               <select
                 value={rate}
-                onChange={(e) => setRate(Number(e.target.value))}
+                onChange={(e) => {
+                  setRate(Number(e.target.value));
+                  e.currentTarget.blur();
+                }}
                 title="Скорость воспроизведения (< / >)"
                 className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
               >
@@ -893,6 +935,8 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
                   setMuted(v === 0);
                   if (settings.saveVolume) void updateSettings({ lastVolume: v });
                 }}
+                onPointerUp={(e) => e.currentTarget.blur()}
+                onMouseUp={(e) => e.currentTarget.blur()}
                 className="w-20 accent-[var(--accent)] cursor-pointer"
               />
 

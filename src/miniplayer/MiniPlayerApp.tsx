@@ -314,49 +314,68 @@ export const MiniPlayerApp: React.FC = () => {
     [payload, loadEpisode],
   );
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (layout-independent via e.code so hotkeys work on RU and EN layouts)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'SELECT') return;
-      switch (e.key.toLowerCase()) {
-        case ' ':
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === 'TEXTAREA' ||
+        target?.isContentEditable ||
+        tag === 'SELECT' ||
+        (tag === 'INPUT' && !['range', 'button', 'checkbox'].includes((target as HTMLInputElement).type))
+      ) {
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      switch (e.code) {
+        case 'Space':
           e.preventDefault();
           engineRef.current?.togglePlay();
           wakeControls();
           break;
-        case 'arrowleft':
+        case 'ArrowLeft':
+          e.preventDefault();
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) - 5);
           wakeControls();
           break;
-        case 'arrowright':
+        case 'ArrowRight':
+          e.preventDefault();
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + 5);
           wakeControls();
           break;
-        case 's':
-          engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + skipOpSec);
+        case 'KeyS': {
+          e.preventDefault();
+          const cur = engineRef.current?.getCurrentTime() ?? 0;
+          if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
+            engineRef.current?.seek(parsed.opening.stop);
+          } else {
+            engineRef.current?.seek(cur + skipOpSec);
+          }
           wakeControls();
           break;
-        case 'm':
+        }
+        case 'KeyM':
+          e.preventDefault();
           setMuted((m) => !m);
           wakeControls();
           break;
-        case 'n':
+        case 'KeyN':
+          e.preventDefault();
           switchEpisode(1);
           break;
-        case 'b':
+        case 'KeyB':
+          e.preventDefault();
           switchEpisode(-1);
           break;
-        case ',':
-        case '<':
+        case 'Comma':
           setRate((cur) => {
             const idx = SPEED_OPTIONS.indexOf(cur);
             return idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
           });
           wakeControls();
           break;
-        case '.':
-        case '>':
+        case 'Period':
           setRate((cur) => {
             const idx = SPEED_OPTIONS.indexOf(cur);
             return idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
@@ -367,7 +386,7 @@ export const MiniPlayerApp: React.FC = () => {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [skipOpSec, switchEpisode, wakeControls]);
+  }, [parsed, skipOpSec, switchEpisode, wakeControls]);
 
   // Smooth pointer drag-scrubbing on seekbar
   const seekAtClientX = (clientX: number) => {
@@ -723,6 +742,7 @@ export const MiniPlayerApp: React.FC = () => {
                   onChange={(e) => {
                     selectOpenRef.current = false;
                     void changeQuality(e.target.value);
+                    e.currentTarget.blur();
                   }}
                   title="Качество"
                   className="hidden min-[430px]:inline bg-black/60 border border-white/15 rounded px-1 py-0.5 text-[10px] outline-none cursor-pointer"
@@ -742,6 +762,7 @@ export const MiniPlayerApp: React.FC = () => {
                 onChange={(e) => {
                   selectOpenRef.current = false;
                   setRate(Number(e.target.value));
+                  e.currentTarget.blur();
                 }}
                 title="Скорость (< / >)"
                 className="bg-black/60 border border-white/15 rounded px-1 py-0.5 text-[10px] outline-none cursor-pointer"
@@ -772,6 +793,7 @@ export const MiniPlayerApp: React.FC = () => {
                   setVolume(v);
                   setMuted(v === 0);
                 }}
+                onPointerUp={(e) => e.currentTarget.blur()}
                 className="hidden min-[400px]:block w-12 h-1 accent-[var(--accent)] cursor-pointer"
               />
             </div>
