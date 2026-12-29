@@ -96,7 +96,7 @@ const AppShell: React.FC = () => {
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {!isPlayer && <Sidebar />}
         <main className={`flex-1 min-w-0 ${isPlayer ? 'overflow-hidden' : 'anix-scroll'}`}>
-          {renderPage()}
+          {isPlayer ? renderPage() : <div key={route.page} className="page-enter">{renderPage()}</div>}
         </main>
       </div>
       <CommandPalette />

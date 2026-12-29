@@ -73,12 +73,18 @@ export const Sidebar: React.FC = () => {
           type="button"
           onClick={() => navigate(item.route)}
           title={collapsed ? item.label : undefined}
-          className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-[13px] font-medium transition-colors cursor-pointer ${
+          className={`relative w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-[13px] font-medium transition-all cursor-pointer ${
             active
-              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
               : 'text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--bg-card-hover)]'
           } ${collapsed ? 'justify-center' : ''}`}
         >
+          {active && (
+            <span
+              className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-full bg-[var(--accent)]"
+              aria-hidden="true"
+            />
+          )}
           <Icon size={18} className="shrink-0" />
           {!collapsed && <span className="truncate">{item.label}</span>}
         </button>
@@ -88,7 +94,7 @@ export const Sidebar: React.FC = () => {
   return (
     <aside
       className={`shrink-0 flex flex-col bg-[var(--bg-elevated)] border-r border-[var(--border)] transition-[width] duration-200 ${
-        collapsed ? 'w-[60px]' : 'w-[208px]'
+        collapsed ? 'w-[64px]' : 'w-[214px]'
       }`}
     >
       <div className="flex-1 anix-scroll p-2 space-y-3">

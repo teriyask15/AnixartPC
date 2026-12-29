@@ -10,7 +10,8 @@ export const ToastContainer: React.FC = () => {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-elevated)] shadow-2xl text-sm text-[var(--text)]"
+          className="toast-enter pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-2xl border surface-glass text-sm text-[var(--text)]"
+          style={{ boxShadow: 'var(--shadow-float)' }}
         >
           {t.kind === 'success' && <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />}
           {t.kind === 'error' && <AlertCircle size={16} className="text-rose-400 shrink-0" />}

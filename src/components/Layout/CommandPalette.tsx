@@ -10,11 +10,13 @@ export const CommandPalette: React.FC = () => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Release[]>([]);
   const [loading, setLoading] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
 
   useEffect(() => {
     if (!commandOpen) {
       setQuery('');
       setResults([]);
+      setActiveIndex(-1);
       return;
     }
   }, [commandOpen]);
@@ -24,6 +26,7 @@ export const CommandPalette: React.FC = () => {
     const q = query.trim();
     if (q.length < 2) {
       setResults([]);
+      setActiveIndex(-1);
       return;
     }
     let active = true;
@@ -31,9 +34,16 @@ export const CommandPalette: React.FC = () => {
       setLoading(true);
       try {
         const res = await AnixApi.search.releases(q, 0);
-        if (active) setResults((res?.content ?? []).slice(0, 6));
+        if (active) {
+          const list = (res?.content ?? []).slice(0, 6);
+          setResults(list);
+          setActiveIndex(list.length > 0 ? 0 : -1);
+        }
       } catch {
-        if (active) setResults([]);
+        if (active) {
+          setResults([]);
+          setActiveIndex(-1);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -69,9 +79,24 @@ export const CommandPalette: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && query.trim()) {
-                setCommandOpen(false);
-                navigate({ page: 'search', query: query.trim() });
+              if (e.key === 'ArrowDown' && results.length > 0) {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev + 1) % results.length);
+                return;
+              }
+              if (e.key === 'ArrowUp' && results.length > 0) {
+                e.preventDefault();
+                setActiveIndex((prev) => (prev <= 0 ? results.length - 1 : prev - 1));
+                return;
+              }
+              if (e.key === 'Enter') {
+                if (activeIndex >= 0 && results[activeIndex]) {
+                  setCommandOpen(false);
+                  navigate({ page: 'release', releaseId: results[activeIndex].id });
+                } else if (query.trim()) {
+                  setCommandOpen(false);
+                  navigate({ page: 'search', query: query.trim() });
+                }
               }
             }}
             placeholder="Введите название аниме или нажмите Enter для полного поиска..."
@@ -83,16 +108,23 @@ export const CommandPalette: React.FC = () => {
 
         {results.length > 0 && (
           <div className="space-y-1">
-            <div className="text-[11px] font-semibold uppercase text-[var(--text-muted)] px-1">Релизы</div>
-            {results.map((r) => (
+            <div className="text-[11px] font-semibold uppercase text-[var(--text-muted)] px-1">
+              Релизы <span className="opacity-60 font-normal normal-case">• ↑/↓ и Enter</span>
+            </div>
+            {results.map((r, idx) => (
               <button
                 key={r.id}
                 type="button"
+                onMouseEnter={() => setActiveIndex(idx)}
                 onClick={() => {
                   setCommandOpen(false);
                   navigate({ page: 'release', releaseId: r.id });
                 }}
-                className="w-full flex items-center gap-3 p-2 rounded-xl hover:bg-[var(--bg-card-hover)] cursor-pointer text-left"
+                className={`w-full flex items-center gap-3 p-2 rounded-xl cursor-pointer text-left transition-colors ${
+                  activeIndex === idx
+                    ? 'bg-[var(--accent-soft)] ring-1 ring-inset ring-[var(--accent)]/40'
+                    : 'hover:bg-[var(--bg-card-hover)]'
+                }`}
               >
                 <img
                   src={r.image || ''}

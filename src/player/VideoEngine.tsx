@@ -27,6 +27,7 @@ interface VideoEngineProps {
   contrast?: number;
   saturation?: number;
   ambientGlow?: boolean;
+  fitMode?: 'contain' | 'cover' | 'fill';
   className?: string;
   onTimeUpdate?: (time: number, duration: number, bufferedEnd: number) => void;
   onPlayState?: (playing: boolean) => void;
@@ -48,6 +49,7 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
   contrast = 1,
   saturation = 1,
   ambientGlow = false,
+  fitMode = 'contain',
   className = '',
   onTimeUpdate,
   onPlayState,
@@ -294,6 +296,9 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
       ? `brightness(${brightness}) contrast(${contrast}) saturate(${saturation})`
       : undefined;
 
+  const fitClass =
+    fitMode === 'cover' ? 'object-cover' : fitMode === 'fill' ? 'object-fill' : 'object-contain';
+
   return (
     <div className={`relative w-full h-full bg-black overflow-hidden ${className}`}>
       {ambientGlow && (
@@ -309,7 +314,7 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
         playsInline
         crossOrigin="anonymous"
         style={{ filter: filterStyle, opacity: anime4kActive ? 0 : 1 }}
-        className="w-full h-full object-contain relative z-[1]"
+        className={`w-full h-full ${fitClass} relative z-[1]`}
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
           let bufEnd = 0;
@@ -331,7 +336,7 @@ export const VideoEngine: React.FC<VideoEngineProps> = ({
       <canvas
         ref={canvasRef}
         style={{ filter: filterStyle }}
-        className={`absolute inset-0 w-full h-full object-contain pointer-events-none z-[2] ${
+        className={`absolute inset-0 w-full h-full ${fitClass} pointer-events-none z-[2] ${
           anime4kActive ? 'block' : 'hidden'
         }`}
       />

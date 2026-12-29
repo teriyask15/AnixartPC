@@ -90,7 +90,7 @@ export const ReleaseCard: React.FC<ReleaseCardProps> = ({ release, compact, list
   return (
     <div
       onClick={() => navigate({ page: 'release', releaseId: release.id })}
-      className="surface-card poster-card overflow-hidden cursor-pointer flex flex-col group"
+      className="surface-card poster-card rounded-2xl overflow-hidden cursor-pointer flex flex-col group ring-1 ring-inset ring-white/5"
     >
       <div className="relative aspect-[2/3] w-full bg-[var(--bg-input)] overflow-hidden">
         {release.image ? (
@@ -106,17 +106,23 @@ export const ReleaseCard: React.FC<ReleaseCardProps> = ({ release, compact, list
           </div>
         )}
 
+        {/* Subtle bottom vignette scrim for badge contrast */}
+        <div
+          className="absolute inset-x-0 bottom-0 h-16 pointer-events-none"
+          style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.62) 0%, transparent 100%)' }}
+        />
+
         {/* Top badges */}
         <div className="absolute top-2 left-2 right-2 flex items-start justify-between gap-1 pointer-events-none">
           {grade ? (
-            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-amber-400 text-[11px] font-semibold">
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-amber-400 text-[11px] font-semibold ring-1 ring-inset ring-white/10">
               <Star size={10} fill="currentColor" /> {grade}
             </span>
           ) : (
             <span />
           )}
           {epText && (
-            <span className="px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white/90 text-[10px] font-medium">
+            <span className="px-1.5 py-0.5 rounded-md bg-black/70 backdrop-blur-sm text-white/95 text-[10px] font-medium ring-1 ring-inset ring-white/10">
               {epText}
             </span>
           )}
@@ -125,16 +131,16 @@ export const ReleaseCard: React.FC<ReleaseCardProps> = ({ release, compact, list
         {/* Bottom list status badge */}
         {statusInfo && (
           <div
-            className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md text-[10px] font-semibold backdrop-blur-sm"
-            style={{ backgroundColor: `${statusInfo.color}cc`, color: '#fff' }}
+            className="absolute bottom-2 left-2 px-1.5 py-0.5 rounded-md text-[10px] font-semibold backdrop-blur-sm shadow-sm"
+            style={{ backgroundColor: `${statusInfo.color}d9`, color: '#fff' }}
           >
             {statusInfo.label}
           </div>
         )}
 
         {/* Hover play overlay */}
-        <div className="poster-play-overlay absolute inset-0 bg-black/45 flex items-center justify-center gap-2">
-          <div className="w-11 h-11 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg">
+        <div className="poster-play-overlay absolute inset-0 bg-black/45 backdrop-blur-[1px] flex items-center justify-center gap-2.5">
+          <div className="poster-play-btn w-11 h-11 rounded-full bg-[var(--accent)] text-white flex items-center justify-center shadow-lg">
             <Play size={18} fill="currentColor" className="ml-0.5" />
           </div>
           <button
@@ -144,7 +150,7 @@ export const ReleaseCard: React.FC<ReleaseCardProps> = ({ release, compact, list
               e.stopPropagation();
               void openReleaseInMiniPlayer(release.id);
             }}
-            className="w-9 h-9 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center shadow-lg border border-white/20 cursor-pointer"
+            className="poster-play-btn w-9 h-9 rounded-full bg-black/75 hover:bg-black text-white flex items-center justify-center shadow-lg border border-white/20 cursor-pointer"
           >
             <PictureInPicture2 size={15} />
           </button>

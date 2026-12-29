@@ -112,10 +112,32 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [miniMenuOpen, setMiniMenuOpen] = useState(false);
   const [autoNextTimer, setAutoNextTimer] = useState<number | null>(null);
+  const [fitMode, setFitMode] = useState<'contain' | 'cover' | 'fill'>('contain');
+  const [osdText, setOsdText] = useState<string | null>(null);
+  const [osdKey, setOsdKey] = useState(0);
+  const [hoverSeek, setHoverSeek] = useState<{ pct: number; time: number } | null>(null);
+  const osdTimerRef = useRef<number | null>(null);
+  const seekBarRef = useRef<HTMLDivElement>(null);
+  const isSeekingRef = useRef(false);
   const syncedHistoryRef = useRef<Set<string>>(new Set());
   const syncedWatchedRef = useRef<Set<string>>(new Set());
   const hideTimerRef = useRef<number | null>(null);
   const remoteHandlerRef = useRef<(action: string) => void>(() => {});
+
+  const showOsd = useCallback((label: string) => {
+    setOsdText(label);
+    setOsdKey((k) => k + 1);
+    if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+    osdTimerRef.current = window.setTimeout(() => {
+      setOsdText(null);
+    }, 900);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (osdTimerRef.current) clearTimeout(osdTimerRef.current);
+    };
+  }, []);
 
   const safeEpIndex = epIndex ?? 0;
   const title = localTitle || release.title_ru || release.title_original || 'Аниме';
@@ -517,17 +539,20 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
       switch (e.code) {
         case 'Space':
           e.preventDefault();
+          showOsd(engineRef.current?.isPaused() ? '▶ Воспроизведение' : '⏸ Пауза');
           engineRef.current?.togglePlay();
           wakeControls();
           break;
         case 'ArrowLeft':
           e.preventDefault();
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) - 5);
+          showOsd('−5с');
           wakeControls();
           break;
         case 'ArrowRight':
           e.preventDefault();
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? 0) + 5);
+          showOsd('+5с');
           wakeControls();
           break;
         case 'KeyS': {
@@ -535,10 +560,10 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           const cur = engineRef.current?.getCurrentTime() ?? 0;
           if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
             engineRef.current?.seek(parsed.opening.stop);
-            toast('Опенинг пропущен', 'info');
+            showOsd('Опенинг пропущен');
           } else {
             engineRef.current?.seek(cur + settings.skipOpSeconds);
-            toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+            showOsd(`+${settings.skipOpSeconds}с`);
           }
           wakeControls();
           break;
@@ -553,14 +578,17 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           break;
         case 'KeyM':
           e.preventDefault();
-          setMuted((m) => !m);
+          setMuted((m) => {
+            showOsd(!m ? 'Без звука' : `Громкость ${Math.round(volume * 100)}%`);
+            return !m;
+          });
           wakeControls();
           break;
         case 'Comma': {
           const idx = SPEED_OPTIONS.indexOf(rate);
           const next = idx > 0 ? SPEED_OPTIONS[idx - 1] : SPEED_OPTIONS[0];
           applyRate(next);
-          toast(`Скорость: ${next}x`, 'info');
+          showOsd(`${next}x`);
           wakeControls();
           break;
         }
@@ -568,7 +596,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           const idx = SPEED_OPTIONS.indexOf(rate);
           const next = idx >= 0 && idx < SPEED_OPTIONS.length - 1 ? SPEED_OPTIONS[idx + 1] : SPEED_OPTIONS[SPEED_OPTIONS.length - 1];
           applyRate(next);
-          toast(`Скорость: ${next}x`, 'info');
+          showOsd(`${next}x`);
           wakeControls();
           break;
         }
@@ -576,7 +604,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [applyRate, detachToMini, fullscreen, parsed, rate, settings.skipOpSeconds, toast, toggleFullscreen, wakeControls]);
+  }, [applyRate, detachToMini, fullscreen, parsed, rate, settings.skipOpSeconds, showOsd, toast, toggleFullscreen, volume, wakeControls]);
 
   // Keep rate in sync when updated in Settings or Mini-Player
   useEffect(() => {
@@ -595,6 +623,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
     remoteHandlerRef.current = (action: string) => {
       switch (action) {
         case 'playPause':
+          showOsd(engineRef.current?.isPaused() ? '▶ Воспроизведение' : '⏸ Пауза');
           engineRef.current?.togglePlay();
           wakeControls();
           break;
@@ -602,7 +631,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           setAutoNextTimer(null);
           if (safeEpIndex < episodes.length - 1) {
             goToEpisodeIndex(safeEpIndex + 1);
-            toast(`Серия: ${episodes[safeEpIndex + 1]?.name || safeEpIndex + 2}`, 'info');
+            showOsd(episodes[safeEpIndex + 1]?.name || `Серия ${safeEpIndex + 2}`);
           }
           wakeControls();
           break;
@@ -610,7 +639,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           setAutoNextTimer(null);
           if (safeEpIndex > 0) {
             goToEpisodeIndex(safeEpIndex - 1);
-            toast(`Серия: ${episodes[safeEpIndex - 1]?.name || safeEpIndex}`, 'info');
+            showOsd(episodes[safeEpIndex - 1]?.name || `Серия ${safeEpIndex}`);
           }
           wakeControls();
           break;
@@ -618,25 +647,37 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           const cur = engineRef.current?.getCurrentTime() ?? currentTime;
           if (parsed?.opening && cur >= parsed.opening.start && cur < parsed.opening.stop) {
             engineRef.current?.seek(parsed.opening.stop);
-            toast('Опенинг пропущен', 'info');
+            showOsd('Опенинг пропущен');
           } else {
             engineRef.current?.seek(cur + settings.skipOpSeconds);
-            toast(`Пропущено +${settings.skipOpSeconds}с`, 'info');
+            showOsd(`+${settings.skipOpSeconds}с`);
           }
           wakeControls();
           break;
         }
         case 'seekBack':
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? currentTime) - 5);
+          showOsd('−5с');
           wakeControls();
           break;
         case 'seekForward':
           engineRef.current?.seek((engineRef.current?.getCurrentTime() ?? currentTime) + 5);
+          showOsd('+5с');
           wakeControls();
           break;
       }
     };
-  }, [currentTime, episodes, goToEpisodeIndex, parsed, safeEpIndex, settings.skipOpSeconds, toast, wakeControls]);
+  }, [currentTime, episodes, goToEpisodeIndex, parsed, safeEpIndex, settings.skipOpSeconds, showOsd, wakeControls]);
+
+  const seekAtClientX = (clientX: number) => {
+    const bar = seekBarRef.current;
+    if (!bar || duration <= 0) return;
+    const r = bar.getBoundingClientRect();
+    const ratio = Math.max(0, Math.min(1, (clientX - r.left) / r.width));
+    const target = ratio * duration;
+    setCurrentTime(target);
+    engineRef.current?.seek(target);
+  };
 
   const progressPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufPct = duration > 0 ? Math.min(100, (buffered / duration) * 100) : 0;
@@ -649,6 +690,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
         const next = Math.max(0, Math.min(1, volume + (e.deltaY < 0 ? 0.05 : -0.05)));
         setVolume(next);
         setMuted(next === 0);
+        showOsd(next === 0 ? 'Без звука' : `Громкость ${Math.round(next * 100)}%`);
         if (settings.saveVolume) void updateSettings({ lastVolume: next });
       }}
       className={`${fullscreen ? 'fixed inset-0 z-50' : 'relative h-full'} w-full bg-black text-white overflow-hidden select-none`}
@@ -665,11 +707,12 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           playbackRate={rate}
           anime4kPreset={settings.anime4kPreset}
           ambientGlow={settings.ambientGlow}
+          fitMode={fitMode}
           brightness={settings.videoBrightness}
           contrast={settings.videoContrast}
           saturation={settings.videoSaturation}
           onTimeUpdate={(t, d, b) => {
-            setCurrentTime(t);
+            if (!isSeekingRef.current) setCurrentTime(t);
             setDuration(d);
             setBuffered(b);
           }}
@@ -688,6 +731,16 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
         </div>
       )}
 
+      {/* Center OSD feedback pill */}
+      {osdText && (
+        <div
+          key={osdKey}
+          className="popover-pop pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 z-40 px-4 py-2 rounded-2xl bg-black/70 backdrop-blur-md border border-white/15 text-sm font-semibold text-white shadow-2xl"
+        >
+          {osdText}
+        </div>
+      )}
+
       {/* Smart AniLibria opening skip pill */}
       {parsed?.opening && currentTime >= parsed.opening.start && currentTime < parsed.opening.stop && (
         <button
@@ -695,7 +748,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
           onClick={() => engineRef.current?.seek(parsed.opening!.stop)}
           className="absolute bottom-24 right-6 z-30 btn-primary px-4 py-2 text-xs shadow-2xl flex items-center gap-1.5"
         >
-          <FastForward size={13} /> Пропустить опенинг
+          <FastForward size={13} /> {settings.skipOpButtonLabel?.trim() || 'Пропустить опенинг'}
         </button>
       )}
 
@@ -798,7 +851,7 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
                 </button>
               </div>
               {miniMenuOpen && (
-                <div className="absolute right-0 mt-1.5 w-40 rounded-xl bg-zinc-900/95 border border-white/15 p-1 shadow-2xl z-30">
+                <div className="popover-pop absolute right-0 mt-1.5 w-40 rounded-2xl bg-zinc-900/90 backdrop-blur-xl border border-white/15 p-1 shadow-2xl z-30">
                   {MINI_SIZES.map((sz) => (
                     <button
                       key={sz.id}
@@ -820,17 +873,49 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
 
         {/* Bottom bar */}
         <div className="p-4 space-y-2.5">
-          {/* Seekbar */}
+          {/* Interactive Draggable Seekbar with hover time tooltip */}
           <div
-            className="relative h-2 bg-white/25 rounded-full cursor-pointer"
-            onClick={(e) => {
+            ref={seekBarRef}
+            className="relative h-4 flex items-center cursor-pointer group/seek select-none"
+            onPointerDown={(e) => {
+              isSeekingRef.current = true;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              seekAtClientX(e.clientX);
+            }}
+            onPointerMove={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               const ratio = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
-              if (duration > 0) engineRef.current?.seek(ratio * duration);
+              if (duration > 0) {
+                setHoverSeek({ pct: ratio * 100, time: ratio * duration });
+              }
+              if (isSeekingRef.current) seekAtClientX(e.clientX);
+            }}
+            onPointerUp={(e) => {
+              isSeekingRef.current = false;
+              try {
+                e.currentTarget.releasePointerCapture(e.pointerId);
+              } catch {}
+            }}
+            onPointerLeave={() => {
+              if (!isSeekingRef.current) setHoverSeek(null);
             }}
           >
-            <div className="absolute inset-y-0 left-0 bg-white/35 rounded-full" style={{ width: `${bufPct}%` }} />
-            <div className="absolute inset-y-0 left-0 bg-[var(--accent)] rounded-full" style={{ width: `${progressPct}%` }} />
+            {hoverSeek && (
+              <div
+                className="pointer-events-none absolute -top-7 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/85 backdrop-blur-md border border-white/15 text-[11px] font-semibold text-white tabular-nums shadow-lg"
+                style={{ left: `clamp(24px, ${hoverSeek.pct}%, calc(100% - 24px))` }}
+              >
+                {fmtTime(hoverSeek.time)}
+              </div>
+            )}
+            <div className="relative w-full h-1.5 group-hover/seek:h-2 bg-white/25 rounded-full transition-[height]">
+              <div className="absolute inset-y-0 left-0 bg-white/35 rounded-full" style={{ width: `${bufPct}%` }} />
+              <div className="absolute inset-y-0 left-0 bg-[var(--accent)] rounded-full" style={{ width: `${progressPct}%` }} />
+              <div
+                className="pointer-events-none absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3.5 h-3.5 rounded-full bg-white shadow-md scale-0 group-hover/seek:scale-100 transition-transform"
+                style={{ left: `${progressPct}%` }}
+              />
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -970,11 +1055,13 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
               <select
                 value={rate}
                 onChange={(e) => {
-                  applyRate(Number(e.target.value));
+                  const next = Number(e.target.value);
+                  applyRate(next);
+                  showOsd(`${next}x`);
                   e.currentTarget.blur();
                 }}
                 title="Скорость воспроизведения (< / >)"
-                className="bg-black/60 border border-white/15 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
+                className="bg-black/55 backdrop-blur-md border border-white/10 rounded-lg px-2 py-1 text-xs outline-none cursor-pointer"
               >
                 {SPEED_OPTIONS.map((r) => (
                   <option key={r} value={r} className="bg-zinc-900">
@@ -982,6 +1069,23 @@ export const PlayerPage: React.FC<PlayerPageProps> = ({
                   </option>
                 ))}
               </select>
+
+              {/* Aspect Fit / Zoom / Fill cycle */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  const order: Array<'contain' | 'cover' | 'fill'> = ['contain', 'cover', 'fill'];
+                  const next = order[(order.indexOf(fitMode) + 1) % order.length];
+                  setFitMode(next);
+                  const labels = { contain: 'Вписать', cover: 'Заполнить', fill: 'Растянуть' };
+                  showOsd(`Кадр: ${labels[next]}`);
+                  e.currentTarget.blur();
+                }}
+                title="Режим кадра: Вписать / Заполнить / Растянуть"
+                className="px-2 py-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/10 hover:bg-white/20 text-[11px] font-medium cursor-pointer"
+              >
+                {fitMode === 'contain' ? 'Fit' : fitMode === 'cover' ? 'Zoom' : 'Fill'}
+              </button>
 
               {/* Volume */}
               <button type="button" onClick={() => setMuted((m) => !m)} className="p-1.5 rounded-lg hover:bg-white/15 cursor-pointer">

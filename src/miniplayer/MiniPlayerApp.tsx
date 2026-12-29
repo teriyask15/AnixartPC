@@ -686,7 +686,7 @@ export const MiniPlayerApp: React.FC = () => {
           {settingsOpen && (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="app-no-drag bg-zinc-950/95 border border-white/15 rounded-xl p-2.5 shadow-2xl space-y-2 w-[260px] max-w-[92vw] text-[10px] cursor-default"
+              className="app-no-drag popover-pop bg-zinc-950/85 backdrop-blur-xl border border-white/15 rounded-2xl p-2.5 shadow-2xl space-y-2 w-[260px] max-w-[92vw] text-[10px] cursor-default"
             >
               {/* Size presets */}
               <div className="flex items-center justify-between gap-1">

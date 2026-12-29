@@ -70,6 +70,9 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
   const [commentSort, setCommentSort] = useState(1);
 
   const [lightbox, setLightbox] = useState<string | null>(null);
+  const [ratePopoverOpen, setRatePopoverOpen] = useState(false);
+  const [favPopKey, setFavPopKey] = useState(0);
+  const [episodeFilter, setEpisodeFilter] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -192,6 +195,7 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
       if (next) await AnixApi.bookmarks.addFavorite(release.id);
       else await AnixApi.bookmarks.removeFavorite(release.id);
       setRelease({ ...release, is_favorite: next });
+      setFavPopKey((k) => k + 1);
       toast(next ? 'Добавлено в избранное' : 'Убрано из избранного', 'success');
     } catch {
       toast('Ошибка', 'error');
@@ -345,11 +349,11 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
     <div className="relative">
       {/* Blurred dynamic backdrop */}
       {release.image && (
-        <div className="absolute top-0 inset-x-0 h-[420px] overflow-hidden pointer-events-none z-0">
-          <img src={release.image} alt="" className="w-full h-full object-cover blur-3xl opacity-25 scale-110" />
+        <div className="absolute top-0 inset-x-0 h-[460px] overflow-hidden pointer-events-none z-0">
+          <img src={release.image} alt="" className="w-full h-full object-cover hero-ambient opacity-30" />
           <div
             className="absolute inset-0"
-            style={{ background: 'linear-gradient(to bottom, transparent 0%, var(--bg) 95%)' }}
+            style={{ background: 'linear-gradient(to bottom, transparent 0%, var(--bg) 96%)' }}
           />
         </div>
       )}
@@ -437,9 +441,52 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                   release.is_favorite ? 'text-rose-400 border-rose-500/40 bg-rose-500/10' : ''
                 }`}
               >
-                <Heart size={14} fill={release.is_favorite ? 'currentColor' : 'none'} />
+                <span key={`${release.id}-${favPopKey}-${release.is_favorite ? '1' : '0'}`} className="icon-morph inline-flex">
+                  <Heart size={14} fill={release.is_favorite ? 'currentColor' : 'none'} />
+                </span>
                 {release.is_favorite ? 'В избранном' : 'Избранное'}
               </button>
+
+              {/* Netflix 1149118253-style quick rating popover */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setRatePopoverOpen((v) => !v)}
+                  className={`btn-ghost flex items-center gap-1.5 px-3 py-2 text-xs font-semibold ${
+                    (release.your_vote ?? 0) > 0 ? 'text-amber-400 border-amber-500/40 bg-amber-500/10' : ''
+                  }`}
+                >
+                  <Star size={14} fill={(release.your_vote ?? 0) > 0 ? 'currentColor' : 'none'} />
+                  {(release.your_vote ?? 0) > 0 ? `Оценка: ${release.your_vote}` : 'Оценить'}
+                </button>
+                {ratePopoverOpen && (
+                  <div
+                    className="popover-pop absolute bottom-full left-0 mb-2 z-30 flex items-center gap-1 px-2.5 py-2 rounded-2xl surface-glass border border-[var(--border-strong)]"
+                    style={{ boxShadow: 'var(--shadow-float)' }}
+                  >
+                    {[1, 2, 3, 4, 5].map((s, idx) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => {
+                          void setVote(s);
+                          setRatePopoverOpen(false);
+                        }}
+                        title={`Оценить на ${s}`}
+                        style={{ animationDelay: `${idx * 25}ms` }}
+                        className={`icon-morph flex flex-col items-center gap-0.5 px-2 py-1 rounded-xl cursor-pointer transition-colors ${
+                          (release.your_vote ?? 0) >= s
+                            ? 'text-amber-400 bg-amber-500/15'
+                            : 'text-[var(--text-secondary)] hover:text-amber-300 hover:bg-[var(--bg-card-hover)]'
+                        }`}
+                      >
+                        <Star size={16} fill={(release.your_vote ?? 0) >= s ? 'currentColor' : 'none'} />
+                        <span className="text-[10px] font-bold">{s}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -568,15 +615,26 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
         <section id="episodes-section" className="surface-card p-5 space-y-4 scroll-mt-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-bold">Серии и озвучки</h2>
-            {selectedType && (
-              <button
-                type="button"
-                onClick={() => void pinDub(selectedType)}
-                className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"
-              >
-                <Pin size={13} /> Закрепить «{selectedType.name}»
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {episodes.length > 20 && (
+                <input
+                  type="search"
+                  value={episodeFilter}
+                  onChange={(e) => setEpisodeFilter(e.target.value)}
+                  placeholder="Найти серию (напр. 42)..."
+                  className="input-field px-3 py-1.5 text-xs w-44"
+                />
+              )}
+              {selectedType && (
+                <button
+                  type="button"
+                  onClick={() => void pinDub(selectedType)}
+                  className="btn-ghost flex items-center gap-1.5 px-3 py-1.5 text-xs"
+                >
+                  <Pin size={13} /> Закрепить «{selectedType.name}»
+                </button>
+              )}
+            </div>
           </div>
 
           {types.length === 0 ? (
@@ -628,7 +686,14 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                 </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2 max-h-[380px] anix-scroll pr-1">
-                  {episodes.map((ep, idx) => {
+                  {episodes
+                    .map((ep, idx) => ({ ep, idx }))
+                    .filter(({ ep }) => {
+                      const q = episodeFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return ep.name.toLowerCase().includes(q) || String(ep.position).includes(q);
+                    })
+                    .map(({ ep, idx }) => {
                     const isResumeEp = resumeTarget.episode?.position === ep.position && resumeTarget.reason !== 'start';
                     return (
                     <div
@@ -659,6 +724,11 @@ export const ReleasePage: React.FC<{ releaseId: number }> = ({ releaseId }) => {
                       >
                         <Play size={13} className="text-[var(--accent)] shrink-0" />
                         <span className="text-xs font-medium truncate">{ep.name}</span>
+                        {isResumeEp && (
+                          <span className="shrink-0 px-1.5 py-0.5 rounded bg-[var(--accent)] text-white text-[9px] font-bold">
+                            Далее
+                          </span>
+                        )}
                       </button>
 
                       <div className="flex items-center gap-0.5 shrink-0">

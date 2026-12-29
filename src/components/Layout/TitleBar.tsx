@@ -41,15 +41,18 @@ export const TitleBar: React.FC = () => {
   const activeDownloads = downloads.filter((d) => d.status === 'downloading' || d.status === 'queued').length;
 
   return (
-    <header className="app-drag h-11 shrink-0 flex items-center justify-between px-2.5 bg-[var(--bg-elevated)] border-b border-[var(--border)] select-none">
+    <header className="app-drag h-11 shrink-0 flex items-center justify-between px-2.5 surface-glass border-b border-[var(--glass-border)] select-none z-20">
       {/* Left: Brand + History */}
       <div className="flex items-center gap-1.5 app-no-drag">
         <button
           type="button"
           onClick={() => navigate({ page: 'home' })}
-          className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-[var(--bg-card-hover)] cursor-pointer transition-colors"
+          className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-[var(--bg-card-hover)] cursor-pointer transition-colors"
         >
-          <span className="w-5 h-5 rounded-md bg-[var(--accent)] flex items-center justify-center text-white text-[11px] font-black shadow-sm">
+          <span
+            className="w-5 h-5 rounded-lg bg-[var(--accent)] flex items-center justify-center text-white text-[11px] font-black"
+            style={{ boxShadow: '0 0 14px color-mix(in srgb, var(--accent) 55%, transparent)' }}
+          >
             A
           </span>
           <span className="text-sm font-bold tracking-tight">Anixart PC</span>
@@ -61,7 +64,7 @@ export const TitleBar: React.FC = () => {
             disabled={!canGoBack}
             onClick={goBack}
             title="Назад"
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--bg-card-hover)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--bg-card-hover)] disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
           >
             <ArrowLeft size={15} />
           </button>
@@ -70,7 +73,7 @@ export const TitleBar: React.FC = () => {
             disabled={!canGoForward}
             onClick={goForward}
             title="Вперёд"
-            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--bg-card-hover)] disabled:opacity-30 cursor-pointer disabled:cursor-default"
+            className="p-1.5 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text)] hover:bg-[var(--bg-card-hover)] disabled:opacity-30 cursor-pointer disabled:cursor-default transition-colors"
           >
             <ArrowRight size={15} />
           </button>
@@ -81,11 +84,11 @@ export const TitleBar: React.FC = () => {
       <button
         type="button"
         onClick={() => setCommandOpen(true)}
-        className="app-no-drag flex items-center gap-2 px-3 py-1 rounded-lg bg-[var(--bg-input)] border border-[var(--border)] hover:border-[var(--border-strong)] text-xs text-[var(--text-muted)] w-full max-w-sm mx-4 cursor-pointer transition-colors"
+        className="app-no-drag flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[var(--bg-input)]/80 border border-[var(--border)] hover:border-[var(--border-strong)] hover:bg-[var(--bg-card-hover)] text-xs text-[var(--text-muted)] w-full max-w-sm mx-4 cursor-pointer transition-all"
       >
-        <Search size={13} />
+        <Search size={13} className="shrink-0" />
         <span className="flex-1 text-left truncate">Поиск аниме, коллекций, команд...</span>
-        <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border)] text-[10px] font-medium">
+        <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--bg-card)] border border-[var(--border)] text-[10px] font-medium">
           Ctrl+K
         </kbd>
       </button>
